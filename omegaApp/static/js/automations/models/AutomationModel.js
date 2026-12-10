@@ -34,6 +34,10 @@ export class AutomationModel {
                 return 'הושלם';
             case 'failed':
                 return 'נכשל';
+            case 'recovery_required': return 'נדרשת בדיקת מפעיל';
+            case 'stopping': return 'התקבלה בקשת עצירה';
+            case 'draft': return 'ממתין לאישור';
+            case 'queued': return 'בתור';
             case 'pending':
                 return 'ממתין';
             default:
@@ -42,6 +46,6 @@ export class AutomationModel {
     }
 
     get isActive() {
-        return this.status === 'running' || this.status === 'pending';
+        return ['draft', 'queued', 'running', 'pending', 'stopping'].includes(this.status);
     }
-} 
+}

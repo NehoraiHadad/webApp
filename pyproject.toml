@@ -7,35 +7,19 @@ name = "omegaApp"
 version = "0.1.0"
 description = "A Flask-based web application for automation and panel management"
 readme = "README.md"
-requires-python = ">=3.7"
+requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [
-    { name = "Your Name", email = "your.email@example.com" }
-]
 
 dependencies = [
-    "flask",
-    "flask[async]",
-    "flask-cors",
-    "python-dotenv",
-    "urllib3==1.26.6",
-    "requests",
-    "websockets",
-    "ucscsdk",
-    "ucsmsdk",
-    "networkx",
-    "waitress",
-    "jira",
-    "watchdog",
-    "aiohttp",
+    "flask[async]>=3.1,<4", "python-dotenv", "requests>=2.32,<3",
+    "ucscsdk", "ucsmsdk", "waitress", "jira", "aiohttp", "filelock>=3.16",
+    "icalendar>=6,<8", "tzdata",
 ]
 
 [project.optional-dependencies]
 test = [
     "pytest",
-    "pytest-asyncio",
     "pytest-cov",
-    "pytest-mock",
 ]
 
 [tool.pytest.ini_options]
@@ -47,7 +31,8 @@ addopts = "-v --cov=omegaApp"
 packages = ["omegaApp"]
 
 [tool.hatch.build]
+exclude = ["**/node_modules/**", "omegaApp/data/servers/*.json", "**/*.sqlite", "**/.env", "**/__pycache__/**"]
 artifacts = [
-    "omegaApp/static/**/*",
+    "omegaApp/static/vendor/**/*",
     "omegaApp/templates/**/*",
 ]

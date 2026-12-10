@@ -18,7 +18,7 @@
         },
         "file": {
             "class": "logging.handlers.TimedRotatingFileHandler",
-            "level": "DEBUG",
+            "level": "INFO",
             "formatter": "detailed",
             "filename": "logs/agent.log",
             "when": "midnight",
@@ -38,17 +38,17 @@
     },
     "loggers": {
         "agent": {
-            "level": "DEBUG",
+            "level": "INFO",
             "handlers": ["console", "file", "error_file"],
             "propagate": false
         },
         "conversation_state": {
-            "level": "DEBUG",
+            "level": "INFO",
             "handlers": ["file", "error_file"],
             "propagate": false
         },
         "chat_manager": {
-            "level": "DEBUG",
+            "level": "INFO",
             "handlers": ["console", "file", "error_file"],
             "propagate": false
         }

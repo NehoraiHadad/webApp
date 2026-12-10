@@ -28,7 +28,7 @@
                     </div>
                 </div>
 
-                {% if "power_consumer" in assets[asset] %}
+                {% if assets[asset].get("power_consumer", {}).get("estimatedLoad") is number %}
                 <div class="power-info">
                     <h2>צריכת חשמל ועלויות</h2>
                     <div class="power-stats">
@@ -107,7 +107,7 @@
                         </div>
                     </div>
                 </div>
-                {% endif %}
+                {% elif "power_consumer" in assets[asset] %}<p>אין נתוני צריכה</p>{% endif %}
             </div>
             {% endfor %}
         {% else %}

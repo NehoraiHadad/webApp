@@ -1,14 +1,27 @@
-from flask import Blueprint
-from .chat import bp as chat_bp
+"""Register the web application's entry points."""
+
+from .. import automations, duty_roster, omega, panel, powerConsumer
+from ..modules import issues, server_manager
+from . import automations_api, chat
 from .dcim_api import dcim_api
-from .server_dashboard import server_dashboard
-from .automations_api import bp as automations_api_bp
 from .log_viewer import log_viewer
+from .server_dashboard import server_dashboard
+
 
 def register_blueprints(app):
-    """Register all blueprints with the application"""
-    app.register_blueprint(chat_bp)
-    app.register_blueprint(dcim_api)
-    app.register_blueprint(server_dashboard)
-    app.register_blueprint(automations_api_bp)
-    app.register_blueprint(log_viewer)
+    for blueprint in (
+        omega.bp,
+        panel.bp,
+        powerConsumer.bp,
+        automations.bp,
+        duty_roster.bp,
+        issues.bp,
+        server_manager.bp,
+        chat.bp,
+        dcim_api,
+        automations_api.bp,
+        server_dashboard,
+        log_viewer,
+    ):
+        app.register_blueprint(blueprint)
+    app.add_url_rule("/", endpoint="index", build_only=True)

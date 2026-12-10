@@ -1,6 +1,6 @@
 import { showNotification } from '../../core/notifications.js';
 import { getServerUpdateFormHTML } from './templates/serverUpdateTemplate.js';
-import { getBookmarkInstructionsHTML, getBookmarkCode } from './templates/bookmarkTemplate.js';
+import { getBookmarkInstructionsHTML } from './templates/bookmarkTemplate.js';
 import { getTextCheckFormHTML } from './templates/textCheckTemplate.js';
 
 export class AutomationUI {
@@ -230,14 +230,20 @@ export class AutomationUI {
 
     // Modal Methods
     showModal() {
+        this.previousFocus = document.activeElement;
+        this.modal.onkeydown = event => {
+            if (event.key === 'Escape') this.hideModal();
+        };
         this.modal.style.display = "flex";
         this.modal.classList.add("fade-in");
+        this.modal.querySelector(".modal-close")?.focus();
         this.modal.classList.remove("fade-out");
         this.modal.style.pointerEvents = "auto";
         document.body.style.overflow = 'hidden';
     }
 
     hideModal() {
+        this.previousFocus?.focus();
         this.modal.classList.remove("fade-in");
         this.modal.classList.add("fade-out");
         this.modal.style.pointerEvents = "none";
@@ -358,7 +364,7 @@ export class AutomationUI {
                     <div class="automation-status-item">
                         <div class="automation-status-label">התקדמות:</div>
                         <div class="automation-status-value automation-status-progress">
-                            ${automation.progress != 101 ? automation.progress + '%' : "הושלם ✓"}
+                            ${automation.status !== 'completed' ? automation.progress + '%' : "הושלם ✓"}
                         </div>
                     </div>
                     
@@ -407,7 +413,8 @@ export class AutomationUI {
                 </div>
 
                 <div class="automation-actions">
-                    ${(automation.status === 'running' || automation.status === 'pending') ? `
+                    ${['draft','pending'].includes(automation.status) ? '<button type="button" class="btn start-approved">אישור והכנסה לתור</button>' : ''}
+                    ${['draft','pending','queued','running'].includes(automation.status) ? `
                         <button type="button" class="btn danger-btn stop-btn" data-id="${automation.instance_id || automation.id}">
                             <span>עצור אוטומציה</span>
                         </button>
@@ -538,23 +545,9 @@ export class AutomationUI {
                 }
             });
 
-            // Close modal and notify success immediately after prepare
-            if (prepareResponse.data) {
-                this.hideModal();
-                if (onSuccess) onSuccess(prepareResponse.data);
-                
-                // Continue with initiate in the background
-                serverService.initiateAutomation('server_upgrade', prepareResponse.instance_id)
-                    .catch(error => {
-                        console.error('Failed to initiate automation:', error);
-                        showNotification(
-                            'האוטומציה נוצרה אך התרחשה שגיאה בהפעלתה',
-                            'warning'
-                        );
-                    });
-            } else {
-                this.showError('שגיאה בהתחלת השדרוג');
-            }
+            await serverService.initiateAutomation('server_upgrade', prepareResponse.instance_id);
+            this.hideModal();
+            onSuccess?.({...prepareResponse, status:'queued'});
         } catch (error) {
             console.error('Failed to start automation:', error);
             showNotification(
@@ -697,4 +690,4 @@ export class AutomationUI {
             });
         }
     }
-} 
+}

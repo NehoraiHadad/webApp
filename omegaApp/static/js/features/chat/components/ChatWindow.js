@@ -1,5 +1,5 @@
 import MessageList from './MessageList.js';
-import MessageFormatter from '../services/MessageFormatter.js';
+
 
 class ChatWindow {
     constructor({ onSendMessage, onToggleChat, onSessionSwitch }) {
@@ -7,7 +7,7 @@ class ChatWindow {
         this.onToggleChat = onToggleChat;
         this.onSessionSwitch = onSessionSwitch;
         
-        this.messageFormatter = new MessageFormatter();
+
         this.messageList = new MessageList();
         
         this.createChatWindow();
@@ -50,7 +50,8 @@ class ChatWindow {
         document.body.appendChild(this.element);
         
         // Initialize message list
-        this.messageList.initialize(this.element.querySelector('.chat-messages'));
+        this.messagesContainer = this.element.querySelector('.chat-messages');
+        this.messageList.initialize(this.messagesContainer);
     }
 
     setupEventListeners() {
@@ -70,6 +71,9 @@ class ChatWindow {
             }
         });
         
+        this.element.addEventListener('keydown', event => {
+            if (event.key === 'Escape') this.handleToggle();
+        });
         historyButton.addEventListener('click', () => this.showHistoryMenu());
     }
 
@@ -77,14 +81,14 @@ class ChatWindow {
         const input = this.element.querySelector('.chat-input');
         const message = input.value.trim();
         
-        if (!message) return;
+        if (!message || this.sending) return;
+        this.sending = true;
+        const sendButton = this.element.querySelector(".send-button");
+        sendButton.disabled = true;
         
         input.value = '';
         
-        // First add the user message
-        this.messageList.addMessage(message, 'user');
-        
-        // Then show typing indicator
+        // Keep the current conversation active until the reply arrives.
         const typingIndicator = this.messageList.addTypingIndicator();
         
         try {
@@ -92,6 +96,8 @@ class ChatWindow {
         } catch (error) {
             console.error('Error sending message:', error);
         } finally {
+            this.sending = false;
+            sendButton.disabled = false;
             if (typingIndicator) {
                 typingIndicator.remove();
             }
@@ -129,102 +135,20 @@ class ChatWindow {
         return this.messageList.addMessage(text, sender, isError);
     }
 
-    addThinkingProcess() {
-        const thinkingElement = document.createElement('div');
-        thinkingElement.className = 'thinking-process';
-        thinkingElement.innerHTML = `
-            <div class="thinking-indicator">
-                <span class="dot"></span>
-                <span class="dot"></span>
-                <span class="dot"></span>
-            </div>
-            <div class="thinking-text">חושב...</div>
-        `;
-        
-        this.messagesContainer.appendChild(thinkingElement);
-        this.scrollToBottom();
-        
-        return thinkingElement.id = `thinking-${Date.now()}`;
-    }
-
-    removeThinkingProcess(thinkingId) {
-        const element = document.getElementById(thinkingId);
-        if (element) {
-            element.remove();
+    showHistoryMenu() {
+        if (this.sending) return;
+        const existing = this.element.querySelector('.history-menu');
+        if (existing) { existing.remove(); return; }
+        const menu = document.createElement('div');
+        menu.className = 'history-menu';
+        const sessions = JSON.parse(sessionStorage.getItem(this.historyKey) || '[]');
+        for (const session of [{id:crypto.randomUUID(), lastMessage:'שיחה חדשה'}, ...sessions]) {
+            const choice = document.createElement('button');
+            choice.textContent = session.lastMessage?.slice(0,60) || 'שיחה';
+            choice.addEventListener('click', () => { if (!this.sending) this.onSessionSwitch(session.id); menu.remove(); });
+            menu.appendChild(choice);
         }
-    }
-
-    addThinkingSteps(thinkingProcess) {
-        const stepsElement = document.createElement('div');
-        stepsElement.className = 'thinking-steps';
-        
-        // Create HTML for each thinking step
-        const stepsHtml = thinkingProcess.map(step => {
-            let content = '';
-            
-            if (step.action) {
-                content = `
-                    <div class="thinking-step action">
-                        <div class="step-header">
-                            <i class="fas fa-cog"></i>
-                            <span>פעולה: ${step.action}</span>
-                        </div>
-                        ${step.action_steps ? `
-                            <ul class="action-steps">
-                                ${step.action_steps.map(s => `<li>${s}</li>`).join('')}
-                            </ul>
-                        ` : ''}
-                    </div>
-                `;
-            } else if (step.next_steps) {
-                content = `
-                    <div class="thinking-step next-steps">
-                        <div class="step-header">
-                            <i class="fas fa-forward"></i>
-                            <span>השלבים הבאים:</span>
-                        </div>
-                        <ul>
-                            ${step.next_steps.map(s => `<li>${s}</li>`).join('')}
-                        </ul>
-                    </div>
-                `;
-            } else if (step.state_summary) {
-                content = `
-                    <div class="thinking-step state">
-                        <div class="step-header">
-                            <i class="fas fa-info-circle"></i>
-                            <span>סיכום מצב:</span>
-                        </div>
-                        <div class="state-content">
-                            ${this.formatStateSummary(step.state_summary)}
-                        </div>
-                    </div>
-                `;
-            }
-            
-            return content;
-        }).join('');
-        
-        stepsElement.innerHTML = stepsHtml;
-        this.messagesContainer.appendChild(stepsElement);
-        this.scrollToBottom();
-    }
-
-    formatStateSummary(summary) {
-        return `
-            <div class="state-summary">
-                <div class="context-keys">
-                    מפתחות הקשר: ${summary.context_keys.join(', ') || 'אין'}
-                </div>
-                <div class="execution-count">
-                    מספר פעולות: ${summary.execution_count}
-                </div>
-                <div class="thinking-process">
-                    תהליך חשיבה: ${summary.thinking_process}
-                </div>
-            </div>
-        `;
+        this.element.prepend(menu);
     }
 }
-
-export default ChatWindow; 
+export default ChatWindow;

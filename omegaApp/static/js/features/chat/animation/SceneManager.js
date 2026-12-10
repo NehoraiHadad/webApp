@@ -33,7 +33,7 @@ class SceneManager {
         
         this.renderer.setSize(150, 150);
         this.renderer.setPixelRatio(window.devicePixelRatio * 2);
-        this.renderer.outputEncoding = THREE.sRGBEncoding;
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.2;
         this.renderer.shadowMap.enabled = true;
@@ -79,4 +79,4 @@ class SceneManager {
     }
 }
 
-export default SceneManager; 
+export default SceneManager;

@@ -1,124 +1,82 @@
-from flask import Blueprint, render_template, request, jsonify
-from datetime import datetime, date, timedelta
+from collections import defaultdict
+from datetime import date, timedelta
+from pathlib import Path
+
+from flask import Blueprint, abort, jsonify, render_template, request
 from ..logger_manager import LoggerManager
+from ..roster_service import bounded_int, parse_date
 
-log_viewer = Blueprint('log_viewer', __name__)
-logger_manager = LoggerManager()
+log_viewer = Blueprint("log_viewer", __name__)
 
-@log_viewer.route('/logs')
+
+def newest_lines(path, block_size=65536):
+    with path.open("rb") as stream:
+        position = stream.seek(0, 2)
+        remainder = b""
+        while position:
+            size = min(position, block_size)
+            position -= size
+            stream.seek(position)
+            chunk = stream.read(size) + remainder
+            parts = chunk.split(b"\n")
+            remainder = parts.pop(0)
+            for raw in reversed(parts):
+                if raw:
+                    yield raw.decode("utf-8", "replace") + "\n"
+        if remainder:
+            yield remainder.decode("utf-8", "replace") + "\n"
+
+
+def lines(paths, limit, first=None, last=None, keyword="", severities=()):
+    selected = []
+    for path in reversed(paths):
+        if not path.is_file():
+            continue
+        for line in newest_lines(path):
+            if first and not first <= line[:10] <= last:
+                continue
+            if keyword.casefold() not in line.casefold():
+                continue
+            if severities and not any(f" - {level} - " in line for level in severities):
+                continue
+            selected.append(line)
+            if len(selected) == limit:
+                return selected[::-1]
+    return selected[::-1]
+
+
+@log_viewer.get("/logs")
 def view_logs():
-    """Main log viewer page"""
-    return render_template('log_viewer.html')
+    return render_template("log_viewer.html")
 
-@log_viewer.route('/api/logs/initial')
-def get_initial_logs():
-    """Get initial logs for page load - returns last 1000 logs from current file"""
-    line_count = request.args.get('lineCount', '1000')
-    try:
-        num_lines = int(line_count)
-    except ValueError:
-        num_lines = 1000
-        
-    return jsonify({
-        'logs': logger_manager.retrieve_logs(num_lines=num_lines if num_lines > 0 else None, today_only=False)
-    })
 
-@log_viewer.route('/api/logs/today')
-def get_today_logs():
-    """Get logs for today"""
-    line_count = request.args.get('lineCount', '10000')
-    try:
-        num_lines = int(line_count)
-    except ValueError:
-        num_lines = 10000
-        
-    logs = []
-    
-    # Get today's logs from the current file
-    current_logs = logger_manager.retrieve_logs(num_lines=num_lines if num_lines > 0 else None, today_only=True)
-    if current_logs:
-        logs.extend(current_logs)
-        
-    return jsonify({'logs': logs})
+@log_viewer.get("/api/logs/initial")
+@log_viewer.get("/api/logs/today")
+def recent():
+    today = date.today().isoformat() if request.path.endswith("/today") else None
+    limit = bounded_int(request.args.get("lineCount", 1000), 10000)
+    return jsonify(logs=lines([Path(LoggerManager().log_file)], limit, today, today))
 
-@log_viewer.route('/api/logs/search')
+
+@log_viewer.get("/api/logs/search")
 def search_logs():
-    """Search logs with filters"""
-    keyword = request.args.get('keyword', '')
-    start_date_str = request.args.get('start_date')
-    end_date_str = request.args.get('end_date')
-    severities = request.args.get('severities', '').split(',')
-    line_count = request.args.get('lineCount', '10000')
-    
-    try:
-        num_lines = int(line_count)
-    except ValueError:
-        num_lines = 10000
-        
-    try:
-        if start_date_str:
-            start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
-        else:
-            start_date = date.today() - timedelta(days=7)  # Default to last 7 days
-            
-        if end_date_str:
-            end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
-        else:
-            end_date = date.today()
-            
-        if keyword:
-            results = logger_manager.search_logs_by_keyword(keyword, start_date, end_date)
-        else:
-            results = logger_manager.search_logs_by_date_range(start_date, end_date)
-            
-        # Filter by severity if specified
-        if severities and severities[0]:  # Check if not empty string
-            for date_str in results:
-                results[date_str] = [
-                    log for log in results[date_str]
-                    if any(f" - {severity} - " in log for severity in severities)
-                ]
-            
-        # If searching includes today and no results for today, add current log file
-        if end_date >= date.today() and date.today() >= start_date:
-            current_logs = logger_manager.retrieve_logs(num_lines=num_lines if num_lines > 0 else None)
-            if current_logs:
-                # Filter current logs by severity if needed
-                if severities and severities[0]:
-                    current_logs = [
-                        log for log in current_logs
-                        if any(f" - {severity} - " in log for severity in severities)
-                    ]
-                
-                if 'today' in results:
-                    results['today'].extend(current_logs)
-                else:
-                    results['today'] = current_logs
-
-        # Limit total number of lines across all dates if num_lines > 0
-        if num_lines > 0:
-            total_lines = []
-            for date_str, logs in sorted(results.items(), reverse=True):  # Sort by date, newest first
-                total_lines.extend(logs)
-            
-            # Keep only the last num_lines
-            if len(total_lines) > num_lines:
-                total_lines = total_lines[-num_lines:]
-                
-                # Rebuild results dictionary with limited lines
-                new_results = {}
-                for log in total_lines:
-                    # Extract date from log line (format: YYYY-MM-DD HH:mm:ss)
-                    try:
-                        log_date = log.split(' - ')[0].split(' ')[0]
-                        if log_date not in new_results:
-                            new_results[log_date] = []
-                        new_results[log_date].append(log)
-                    except (IndexError, ValueError):
-                        continue
-                        
-                results = new_results
-            
-        return jsonify({'success': True, 'results': results})
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}) 
+    today = date.today()
+    first = parse_date(
+        request.args.get("start_date") or (today - timedelta(days=7)).isoformat()
+    )
+    last = parse_date(request.args.get("end_date") or today.isoformat())
+    if not 0 <= (last - first).days <= 366:
+        abort(400, "Invalid log date range")
+    active = Path(LoggerManager().log_file)
+    paths = sorted(active.parent.glob(active.name + ".????-??-??")) + [active]
+    result = defaultdict(list)
+    for line in lines(
+        paths,
+        bounded_int(request.args.get("lineCount", 1000), 10000),
+        first.isoformat(),
+        last.isoformat(),
+        request.args.get("keyword", ""),
+        list(filter(None, request.args.get("severities", "").split(","))),
+    ):
+        result[line[:10]].append(line)
+    return jsonify(success=True, results=result)

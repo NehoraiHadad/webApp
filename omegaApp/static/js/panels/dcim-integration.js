@@ -17,49 +17,6 @@ export function initializeDCIMIntegration() {
     initializeDownloadButton();
 }
 
-// Update DCIM with panel changes
-export async function updateDCIM(formData) {
-    showSpinner(spinner);
-    
-    try {
-        const response = await fetch(`${formData.dcim_id}/update_dcim`, {
-            method: "POST",
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json'
-            },
-            body: JSON.stringify(formData)
-        });
-
-        const data = await response.json();
-        
-        // אם יש שגיאת HTTP
-        if (!response.ok) {
-            throw new Error(data.message || `HTTP error! status: ${response.status}`);
-        }
-
-        // בדיקת סטטוס התגובה מהשרת
-        if (data.success) {
-            showNotification('המידע עודכן בDCIM!', 'success');
-            return data;
-        } else if (data.status === "error") {
-            throw new Error(data.message || 'שגיאה בהעברת המידע לDCIM');
-        } else {
-            throw new Error('תגובה לא צפויה מהשרת');
-        }
-    } catch (error) {
-        // אם יש שגיאת אימות
-        if (error.message.includes('אין חיבור מאומת')) {
-            showNotification('אין חיבור מאומת ל-DCIM. נא לרענן את הדף', 'error');
-        } else {
-            showNotification(error.message || 'שגיאה בהעברת המידע לDCIM', 'error');
-        }
-        throw error; // Re-throw error so form-handlers can handle it
-    } finally {
-        hideSpinner(spinner);
-    }
-}
-
 // Initialize "Pull All Panels" functionality
 function initializePullAllPanels() {
     const pullAllPanelsLink = document.getElementById("pull-panel-link");
@@ -76,6 +33,7 @@ async function handlePullAllPanels() {
 
     try {
         const response = await fetch("admin/pullallpanels", {
+            method: "POST",
             headers: {
                 'Accept': 'application/json'
             }
@@ -139,4 +97,4 @@ export async function checkPullStatus() {
         console.error('Error checking pull status:', error);
         hideSpinner(spinner);
     }
-} 
+}

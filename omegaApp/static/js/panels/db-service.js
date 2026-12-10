@@ -10,11 +10,11 @@ export class DBService {
             body: JSON.stringify(panelData)
         });
 
+        const data = await response.json();
         if (!response.ok) {
-            throw new Error(`Database error: ${response.status}`);
+            throw new Error(data.error || `Database error: ${response.status}`);
         }
 
-        const data = await response.json();
         if (!data.success) {
             throw new Error(data.error || 'שגיאה בשמירת הנתונים');
         }
@@ -22,30 +22,4 @@ export class DBService {
         return data;
     }
 
-    static async updatePanelPorts(panelId, portsData, originalPanelData) {
-        const updatedData = {
-            dcim_id: panelId,
-            name: originalPanelData.name,
-            interface: originalPanelData.interface,
-            status: originalPanelData.status,
-            how_many_ports_remain: portsData,
-            classification: originalPanelData.classification,
-            destination: originalPanelData.destination
-        };
-
-        const response = await fetch(`${panelId}/edit`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json'
-            },
-            body: JSON.stringify(updatedData)
-        });
-
-        if (!response.ok) {
-            throw new Error('שגיאה בעדכון הפורטים במסד הנתונים');
-        }
-
-        return response.json();
-    }
-} 
+}

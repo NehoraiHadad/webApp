@@ -10,7 +10,6 @@ import {
 } from './ui-utils.js';
 import { loadData } from './data-manager.js';
 import { DBService } from './db-service.js';
-import { DCIMService } from './dcim-service.js';
 import { closeModal } from './modal.js';
 
 const { filterForm, roomSelect, rackSelect, filterInput, editForm } = elements;
@@ -108,16 +107,12 @@ function handleDestinationChange(e) {
     const destinations = e.target.value.split(',');
     const portsInputElement = document.getElementById('edit-how_many_ports_remain');
 
-    let remainingPortsCount = destinations
-        .filter(dest => dest.trim())
-        .map(dest => {
-            const existingPorts = portsInputElement.value.match(new RegExp(`^${dest.trim()}: \\d+`));
-            const portCount = existingPorts ? parseInt(existingPorts[0].split(': ')[1]) : 0;
-            return `${dest.trim()}: ${portCount}`;
-        })
-        .join(',\n');
-
-    portsInputElement.value = remainingPortsCount;
+    const existing = new Map(portsInputElement.value.split(',').map(entry => {
+        const split = entry.lastIndexOf(':');
+        return [entry.slice(0, split).trim(), entry.slice(split + 1).trim()];
+    }));
+    portsInputElement.value = destinations.map(name => name.trim()).filter(Boolean)
+        .map(name => name + ': ' + (existing.get(name) || '0')).join(',\n');
     portsInputElement.style.height = 'auto';
     portsInputElement.style.height = `${portsInputElement.scrollHeight}px`;
     setTextDirection(portsInputElement);
@@ -138,15 +133,11 @@ async function handleFormSubmission(e) {
     const originalText = setButtonLoading(submitButton, 'שומר...');
 
     try {
-        // עדכון DB
-        await DBService.updatePanel(formData);
-        
-        // עדכון DCIM
-        try {
-            await DCIMService.updatePanel(formData);
-            showNotification('הנתונים נשמרו בהצלחה ועודכנו ב-DCIM', 'success');
-        } catch (dcimError) {
-            showNotification('הנתונים נשמרו בDB, אך נכשל עדכון הDCIM', 'warning');
+        const result = await DBService.updatePanel(formData);
+        if (result.pending) {
+            showNotification('השינוי נשמר וממתין לסנכרון עם DCIM', 'warning');
+        } else {
+            showNotification('השינוי נשמר וסונכרן עם DCIM', 'success');
         }
 
         clearOldCheckEdit();
@@ -174,6 +165,7 @@ export function clearOldCheckEdit(element) {
 
 function getFormData() {
     const formData = {
+        revision: editForm.dataset.revision,
         dcim_id: document.getElementById('edit-dcim-id').value.trim(),
         name: document.getElementById('edit-name').value.trim(),
         interface: updateSelectedInterface(),
@@ -206,4 +198,4 @@ function validateForm(formData) {
     });
 
     return errors;
-} 
+}

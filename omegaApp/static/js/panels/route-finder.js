@@ -1,7 +1,5 @@
 import { elements } from './panels-main.js';
 import { showSpinner, hideSpinner, handleError, showNotification } from './ui-utils.js';
-import { DBService } from './db-service.js';
-import { DCIMService } from './dcim-service.js';
 
 export class RouteFinder {
     constructor() {
@@ -282,14 +280,13 @@ export class RouteFinder {
             }
 
             const data = await response.json();
-            const racks = [...new Set(data.panelsData.map(panel => panel.rack))].sort();
-
-            [this.startRackSelect, this.endRackSelect].forEach(select => {
-                select.innerHTML = '<option value="">בחר מסד</option>';
-                racks.forEach(rack => {
-                    select.insertAdjacentHTML('beforeend', `<option value="${rack}">${rack}</option>`);
-                });
-            });
+            const racks = new Map(data.panelsData.map(p => [JSON.stringify([p.room, p.rack]), p]));
+            for (const select of [this.startRackSelect, this.endRackSelect]) {
+                select.replaceChildren(new Option('בחר מסד', ''));
+                for (const [key, panel] of [...racks].sort()) {
+                    select.add(new Option([panel.room, panel.rack].join(' / '), key));
+                }
+            }
 
         } catch (error) {
             handleError(error, 'שגיאה בטעינת רשימת המסדים');
@@ -335,8 +332,8 @@ export class RouteFinder {
                 .map(option => option.value);
 
             const formData = {
-                startRack: this.startRackSelect.value,
-                endRack: this.endRackSelect.value,
+                startRoom: JSON.parse(this.startRackSelect.value)[0], startRack: JSON.parse(this.startRackSelect.value)[1],
+                endRoom: JSON.parse(this.endRackSelect.value)[0], endRack: JSON.parse(this.endRackSelect.value)[1],
                 interfaceType: selectedInterface,
                 minPorts: document.getElementById('min-ports').value,
                 classification: this.getSelectedClassification(),
@@ -484,10 +481,10 @@ export class RouteFinder {
         if (result) {
             try {
                 showSpinner(elements.spinnerContainer);
-                await this.reservePorts(route, minPorts);
+                const pending = await this.reservePorts(route, minPorts);
                 
                 // Combined message - both success and refresh notification
-                showNotification('הפורטים נתפסו בהצלחה! רענן את הטבלה כדי לראות את הנתונים המעודכנים', 'success');
+                showNotification(pending.length ? 'הפורטים נשמרו. ממתין לסנכרון DCIM' : 'הפורטים נשמרו וסונכרנו', pending.length ? 'warning' : 'success');
                 
                 this.closeModal();
             } catch (error) {
@@ -566,84 +563,13 @@ export class RouteFinder {
     }
 
     async reservePorts(route, portsCount) {
-        try {
-            const updatedPanelIds = new Set();
-
-            for (const step of route) {
-                const panelId = step.panelId.split('_')[0];
-                
-                if (updatedPanelIds.has(panelId)) continue;
-                
-                const currentPanelData = await this.getCurrentPorts(panelId);
-                const updatedPorts = this.calculateUpdatedPorts(
-                    currentPanelData.how_many_ports_remain, 
-                    portsCount,
-                    step.destination
-                );
-
-                const updatedPanelData = {
-                    ...currentPanelData,
-                    how_many_ports_remain: updatedPorts
-                };
-
-                await Promise.all([
-                    DBService.updatePanelPorts(panelId, updatedPorts, currentPanelData)
-                        .catch(error => {
-                            throw new Error(`שגיאה בעדכון DB: ${error.message}`);
-                        }),
-                    DCIMService.updatePanel(updatedPanelData)
-                        .catch(error => {
-                            console.warn(`DCIM update warning for panel ${panelId}:`, error);
-                            showNotification('הנתונים נשמרו בDB, אך נכשל עדכון הDCIM', 'warning');
-                        })
-                ]);
-
-                updatedPanelIds.add(panelId);
-            }
-        } catch (error) {
-            throw new Error(`שגיאה בתפיסת הפורטים: ${error.message}`);
-        }
-    }
-
-    async getCurrentPorts(panelId) {
-        const response = await fetch(`${panelId}/edit`, {
-            method: 'GET',
-            headers: {
-                'Accept': 'application/json'
-            }
+        route.requestId ??= crypto.randomUUID();
+        const response = await fetch("reservations", {
+            method: "POST", headers: {"Content-Type":"application/json"},
+            body: JSON.stringify({steps: route, count: portsCount, requestId: route.requestId})
         });
-
-        if (!response.ok) {
-            throw new Error('שגיאה בקבלת נתוני הפאנל');
-        }
-
-        return response.json();
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "שמירת הפורטים נכשלה");
+        return result.pending;
     }
-
-    calculateUpdatedPorts(currentPorts, portsToReserve, destination) {
-        const portsMap = new Map();
-        
-        if (currentPorts) {
-            const portPairs = currentPorts.split(',');
-            for (const pair of portPairs) {
-                const [dest, count] = pair.split(':').map(s => s.trim());
-                portsMap.set(dest, parseInt(count));
-            }
-        }
-
-        if (!portsMap.has(destination)) {
-            throw new Error(`היעד ${destination} לא קיים בפאנל`);
-        }
-
-        const currentCount = portsMap.get(destination);
-        if (currentCount >= portsToReserve) {
-            portsMap.set(destination, currentCount - portsToReserve);
-        } else {
-            throw new Error(`אין מספיק פורטים פנויים ליעד ${destination}. נדרש: ${portsToReserve}, קיים: ${currentCount}`);
-        }
-
-        return Array.from(portsMap)
-            .map(([dest, count]) => `${dest}: ${count}`)
-            .join(',\n');
-    }
-} 
+}

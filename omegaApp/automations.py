@@ -5,16 +5,14 @@ bp = Blueprint("automations", __name__, url_prefix="/automations")
 logger = LoggerManager().get_logger()
 
 
-
-
 @bp.route("/")
 def index():
     cards = [
         {"id": 1, "name": "עדכון שרת", "description": "שרתי CISCO תחת Central"},
         {
             "id": 2,
-            "name": "קיצור דרך לסיסמאות",
-            "description": "הוספת סימניה בדפדפן שבלחיצה פותחת רשימת סיסמאות נפוצות",
+            "name": "מנהל הסיסמאות",
+            "description": "שימוש במנהל הסיסמאות הארגוני",
         },
         {
             "id": 3,
@@ -24,9 +22,8 @@ def index():
     ]
     return render_template("automations/index.html", cards=cards)
 
+
 automations = {}
-
-
 
 
 class TranslationManager:
@@ -84,6 +81,7 @@ class TranslationManager:
         self._translations = {}
         self._translations_lower = {}
         self._is_initialized = False
+
 
 translation_manager = TranslationManager()
 

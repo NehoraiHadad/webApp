@@ -380,11 +380,11 @@ export class DutyRosterUI {
                 <div class="tab-content" id="date-range-tab">
                     <div class="form-group">
                         <label for="startDateExport">תאריך התחלה:</label>
-                        <input type="date" id="startDateExport" class="form-control" value="${now.toISOString().split('T')[0]}">
+                        <input type="date" id="startDateExport" class="form-control" value="${this.stateManager.formatDate(now)}">
                     </div>
                     <div class="form-group">
                         <label for="endDateExport">תאריך סיום:</label>
-                        <input type="date" id="endDateExport" class="form-control" value="${new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0]}">
+                        <input type="date" id="endDateExport" class="form-control" value="${this.stateManager.formatDate(new Date(now.getFullYear(), now.getMonth() + 1, 0))}">
                     </div>
                 </div>
                 

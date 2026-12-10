@@ -1,3 +1,4 @@
+import { showNotification } from '../../../core/notifications.js';
 export default class TableView {
     constructor(container) {
         this.container = container;
@@ -136,7 +137,7 @@ export default class TableView {
 
         const differences = server.dcim_differences.map(diff => `
             <div class="difference-item">
-                <span class="difference-field">${diff.field}:</span>
+                <span class="difference-field">${diff.label || diff.field}:</span>
                 <span class="server-value">${diff.server_value}</span>
                 <span class="separator">→</span>
                 <span class="dcim-value">${diff.dcim_value}</span>
@@ -283,7 +284,7 @@ export default class TableView {
                     serversWithDifferences++;
                 } else {
                     // Include server even if it has no differences
-                    updates.updates[mgmtIp] = [];
+
                     serversWithoutDifferences++;
                 }
             }
@@ -341,4 +342,4 @@ export default class TableView {
         this.isLoading = loading;
         this.render(this.lastServers || []);
     }
-} 
+}

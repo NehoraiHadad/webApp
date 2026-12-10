@@ -49,3 +49,11 @@ venv.bak/
 
 packages/
 dist/
+
+node_modules/
+instance/
+omegaApp/data/servers/*.json
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/

@@ -1,18 +1,25 @@
 import ChatWindow from './components/ChatWindow.js';
 import SessionManager from './services/SessionManager.js';
-import RobotAnimator from './animation/RobotAnimator.js';
+
 
 class ChatInterface {
     constructor() {
         this.sessionManager = new SessionManager();
-        this.robotAnimator = new RobotAnimator();
-        this.robotAnimator.setOnClick(() => this.handleToggleChat());
+        this.button = document.createElement('button');
+        this.button.type = 'button';
+        this.button.className = 'chat-button';
+        this.button.textContent = 'צ׳אט';
+        this.button.setAttribute('aria-expanded', 'false');
+        this.button.setAttribute('aria-label', 'פתיחת צ׳אט');
+        this.button.addEventListener('click', () => this.handleToggleChat());
+        document.body.appendChild(this.button);
         this.chatWindow = new ChatWindow({
             onSendMessage: this.handleSendMessage.bind(this),
             onToggleChat: this.handleToggleChat.bind(this),
             onSessionSwitch: this.handleSessionSwitch.bind(this)
         });
         
+        this.chatWindow.historyKey = this.sessionManager.key("recent_chat_sessions");
         this.isProcessing = false;
         
         // Load initial state
@@ -38,20 +45,18 @@ class ChatInterface {
         if (this.isProcessing) return;
         
         this.isProcessing = true;
-        this.robotAnimator.setActiveState(true);
+
         
         try {
             // Add user message immediately
             this.chatWindow.addMessage(message, 'user');
             
-            // Add thinking indicator
-            const thinkingId = this.chatWindow.addThinkingProcess();
-            
             // Send message to backend and get response
             const response = await fetch('/chat/message', {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    'X-Conversation-Id': this.sessionManager.currentSessionId
                 },
                 body: JSON.stringify({
                     message,
@@ -65,20 +70,9 @@ class ChatInterface {
 
             const data = await response.json();
             
-            // Remove thinking indicator
-            this.chatWindow.removeThinkingProcess(thinkingId);
-            
-            // Handle thinking process objects if they exist
-            if (data.thinking_process) {
-                this.chatWindow.addThinkingSteps(data.thinking_process);
-            }
-            
-            // Check if response has the message property
-            const botMessage = data.response || data.message;
-            if (!botMessage) {
-                throw new Error('Invalid response from server');
-            }
-
+            const botMessage = [data.response || data.message, data.question?.text]
+                .filter(Boolean).join('\n');
+            if (!botMessage) throw new Error("Empty model response");
             // Add bot response to chat
             this.chatWindow.addMessage(botMessage, 'bot');
             
@@ -94,7 +88,7 @@ class ChatInterface {
             this.chatWindow.showError('מצטער, אירעה שגיאה. אנא נסה שוב.');
         } finally {
             this.isProcessing = false;
-            this.robotAnimator.setActiveState(false);
+
         }
     }
 
@@ -103,7 +97,24 @@ class ChatInterface {
             isActive = this.chatWindow.toggleVisibility();
         }
         
-        this.robotAnimator.setActiveState(isActive);
+        this.button.setAttribute('aria-expanded', String(isActive));
+        if (isActive) this.chatWindow.element.querySelector('input').focus();
+        else this.button.focus();
+        this.updateAnimation(isActive);
+    }
+
+    async updateAnimation(active) {
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (active && !this.animationAttempted) {
+            this.animationAttempted = true;
+            try {
+                const {default: RobotAnimator} = await import('../../../vendor/robot.js');
+                this.animator = new RobotAnimator(this.button);
+            } catch {
+                // The text button remains available on devices without WebGL.
+            }
+        }
+        this.animator?.setActiveState(this.button.getAttribute('aria-expanded') === 'true');
     }
 
     async handleSessionSwitch(sessionId) {

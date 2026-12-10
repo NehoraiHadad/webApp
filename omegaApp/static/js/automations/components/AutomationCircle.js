@@ -39,12 +39,6 @@ export class AutomationCircle {
         
         this.element.classList.remove('active', 'completed', 'failed', 'stopped');
         
-        if (progress === 101) {
-            textElement.textContent = '✔';
-            this.element.classList.add('completed');
-            return;
-        }
-
         switch(status) {
             case 'completed':
                 textElement.textContent = '✔';
@@ -67,4 +61,4 @@ export class AutomationCircle {
     remove() {
         this.element.remove();
     }
-} 
+}

@@ -1,6 +1,3 @@
-DROP TABLE IF EXISTS automations;
-DROP TABLE IF EXISTS issues;
--- DROP TABLE IF EXISTS  panels;
 
 CREATE TABLE
   IF NOT EXISTS panels (
@@ -63,7 +60,6 @@ CREATE TABLE
   );
 
 -- Add duty roster related tables
-DROP TABLE IF EXISTS team_members;
 CREATE TABLE IF NOT EXISTS team_members (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -74,7 +70,6 @@ CREATE TABLE IF NOT EXISTS team_members (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-DROP TABLE IF EXISTS duty_assignments;
 CREATE TABLE IF NOT EXISTS duty_assignments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     member_id INTEGER NOT NULL,
@@ -86,7 +81,6 @@ CREATE TABLE IF NOT EXISTS duty_assignments (
     UNIQUE(date)
 );
 
-DROP TABLE IF EXISTS member_constraints;
 CREATE TABLE IF NOT EXISTS member_constraints (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     member_id INTEGER NOT NULL,
@@ -100,7 +94,6 @@ CREATE TABLE IF NOT EXISTS member_constraints (
 );
 
 -- Add workload history tracking
-DROP TABLE IF EXISTS workload_history;
 CREATE TABLE IF NOT EXISTS workload_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     member_id INTEGER NOT NULL,
@@ -116,3 +109,52 @@ CREATE INDEX IF NOT EXISTS idx_assignments_date ON duty_assignments(date);
 CREATE INDEX IF NOT EXISTS idx_constraints_member ON member_constraints(member_id);
 CREATE INDEX IF NOT EXISTS idx_constraints_date ON member_constraints(specific_date);
 
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_panels_dcim_id ON panels(dcim_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_issues_jira ON issues(jira_task_id) WHERE jira_task_id IS NOT NULL AND jira_task_id <> '';
+CREATE TABLE IF NOT EXISTS reservations (
+    request_id TEXT PRIMARY KEY, owner TEXT NOT NULL, payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS panel_sync (
+    panel_id TEXT PRIMARY KEY, changes TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jira_creations (
+    issue_id INTEGER PRIMARY KEY REFERENCES issues(id), project TEXT NOT NULL, token TEXT UNIQUE NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    owner TEXT NOT NULL, conversation TEXT NOT NULL, state TEXT NOT NULL,
+    updated_at INTEGER NOT NULL, PRIMARY KEY(owner,conversation)
+);
+
+CREATE TRIGGER IF NOT EXISTS workload_after_insert AFTER INSERT ON duty_assignments
+BEGIN
+    DELETE FROM workload_history WHERE member_id=NEW.member_id AND month=substr(NEW.date,1,7);
+    INSERT INTO workload_history(member_id,month,duty_count,last_duty_date)
+        SELECT member_id,substr(date,1,7),count(*),max(date) FROM duty_assignments
+        WHERE member_id=NEW.member_id AND substr(date,1,7)=substr(NEW.date,1,7)
+        GROUP BY member_id,substr(date,1,7);
+END;
+
+CREATE TRIGGER IF NOT EXISTS workload_after_delete AFTER DELETE ON duty_assignments
+BEGIN
+    DELETE FROM workload_history WHERE member_id=OLD.member_id AND month=substr(OLD.date,1,7);
+    INSERT INTO workload_history(member_id,month,duty_count,last_duty_date)
+        SELECT member_id,substr(date,1,7),count(*),max(date) FROM duty_assignments
+        WHERE member_id=OLD.member_id AND substr(date,1,7)=substr(OLD.date,1,7)
+        GROUP BY member_id,substr(date,1,7);
+END;
+
+CREATE TRIGGER IF NOT EXISTS workload_after_update AFTER UPDATE OF member_id,date ON duty_assignments
+BEGIN
+    DELETE FROM workload_history WHERE member_id=OLD.member_id AND month=substr(OLD.date,1,7);
+    INSERT INTO workload_history(member_id,month,duty_count,last_duty_date)
+        SELECT member_id,substr(date,1,7),count(*),max(date) FROM duty_assignments
+        WHERE member_id=OLD.member_id AND substr(date,1,7)=substr(OLD.date,1,7)
+        GROUP BY member_id,substr(date,1,7);
+    DELETE FROM workload_history WHERE member_id=NEW.member_id AND month=substr(NEW.date,1,7);
+    INSERT INTO workload_history(member_id,month,duty_count,last_duty_date)
+        SELECT member_id,substr(date,1,7),count(*),max(date) FROM duty_assignments
+        WHERE member_id=NEW.member_id AND substr(date,1,7)=substr(NEW.date,1,7)
+        GROUP BY member_id,substr(date,1,7);
+END;

@@ -61,11 +61,11 @@
                 <div class="power-metrics">
                     <div class="metric">
                         <span class="label">צריכה מוערכת:</span>
-                        <span class="value">{{ server.power_consumer.estimatedLoad or 0 }} W</span>
+                        <span class="value">{{ (server.power_consumer.estimatedLoad|string + ' W') if server.power_consumer.estimatedLoad is number else 'אין נתון' }}</span>
                     </div>
                     <div class="metric">
                         <span class="label">צריכה מקסימלית:</span>
-                        <span class="value">{{ server.power_consumer.max or 0 }} W</span>
+                        <span class="value">{{ (server.power_consumer.max|string + ' W') if server.power_consumer.max is number else 'אין נתון' }}</span>
                     </div>
                     <div class="power-usage-bar">
                         <div class="progress-bar">
@@ -129,4 +129,4 @@
         updateNavigationButtons();
     });
 </script>
-{% endblock %} 
+{% endblock %}

@@ -63,6 +63,7 @@ export async function handleEditClick(event) {
         }
 
         const data = await response.json();
+        elements.editForm.dataset.revision = data.revision;
         populateEditForm(data);
         openModal();
     } catch (error) {
@@ -121,4 +122,4 @@ function populateEditForm(data) {
         portsInput.style.height = 'auto';
         portsInput.style.height = `${portsInput.scrollHeight}px`;
     }
-} 
+}

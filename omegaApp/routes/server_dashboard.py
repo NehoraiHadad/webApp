@@ -1,47 +1,29 @@
-from flask import Blueprint, jsonify, render_template, current_app, request, session
+from flask import Blueprint, jsonify, render_template, current_app, request
 from ..modules.server_dashboard import ServerDataManager
 from ..modules.dcim_manager import DCIMManager
 from ..logger_manager import LoggerManager
-import os
 
-server_dashboard = Blueprint('server_dashboard', __name__)
-server_manager = None
-dcim_manager = DCIMManager()  # Singleton instance
+server_dashboard = Blueprint("server_dashboard", __name__)
+dcim_manager = DCIMManager()
 logger = LoggerManager().get_logger()
 
+
 def get_server_manager():
-    """Get or create the ServerDataManager singleton"""
-    global server_manager
-    if server_manager is None:
-        try:
-            # Get data directory configuration
-            data_dir = current_app.config.get('SERVERS_DATA_DIR')
-            if not data_dir:
-                raise ValueError("SERVERS_DATA_DIR must be configured")
+    if "inventory" not in current_app.extensions:
+        current_app.extensions["inventory"] = ServerDataManager(
+            current_app.config["SERVERS_DATA_DIR"]
+        )
+    return current_app.extensions["inventory"]
 
-            # Initialize server manager
-            server_manager = ServerDataManager(data_dir)
-            
-            # Initialize DCIM if configured
-            dcim_base_url = current_app.config.get('DCIM_BASE_URL')
-            if dcim_base_url:
-                dcim_manager.initialize(dcim_base_url, verify_ssl=False)
-            
-            logger.info("ServerDataManager initialized successfully")
-            
-        except Exception as e:
-            logger.error(f"Error initializing server manager: {str(e)}")
-            raise
-            
-    return server_manager
 
-@server_dashboard.route('/dashboard')
+@server_dashboard.route("/dashboard")
 def index():
     """Render the server dashboard page"""
-    dcim_manager.refresh_auth()  # Just refresh auth status
-    return render_template('dashboard/index.html')
 
-@server_dashboard.route('/api/servers', methods=['GET'])
+    return render_template("dashboard/index.html")
+
+
+@server_dashboard.route("/api/servers", methods=["GET"])
 def get_servers():
     """Get all servers"""
     try:
@@ -51,146 +33,122 @@ def get_servers():
         logger.error(f"Error getting servers: {str(e)}")
         return jsonify({"status": "error", "error": str(e)}), 500
 
-@server_dashboard.route('/api/servers/<mgmt_ip>', methods=['GET'])
+
+@server_dashboard.route("/api/servers/<mgmt_ip>", methods=["GET"])
 def get_server(mgmt_ip):
     """Get specific server data"""
     server_data = get_server_manager().get_server(mgmt_ip)
     if not server_data:
-        return jsonify({
-            'status': 'error',
-            'message': f'Server with IP {mgmt_ip} not found'
-        }), 404
-    
-    return jsonify({
-        'status': 'success',
-        'data': server_data
-    })
+        return jsonify(
+            {"status": "error", "message": f"Server with IP {mgmt_ip} not found"}
+        ), 404
 
-@server_dashboard.route('/api/servers/<mgmt_ip>/dcim/analyze', methods=['GET'])
+    return jsonify({"status": "success", "data": server_data})
+
+
+@server_dashboard.route("/api/servers/<mgmt_ip>/dcim/analyze", methods=["GET"])
 def analyze_server_dcim(mgmt_ip):
     """Analyze a single server against DCIM"""
     try:
         if not dcim_manager.refresh_auth():
-            return jsonify({
-                "status": "error",
-                "error": "DCIM authentication required"
-            }), 401
-            
+            return jsonify(
+                {"status": "error", "error": "DCIM authentication required"}
+            ), 503
+
         server_data = get_server_manager().get_server(mgmt_ip)
         if not server_data:
-            return jsonify({
-                "status": "error",
-                "error": f"Server {mgmt_ip} not found"
-            }), 404
-            
+            return jsonify(
+                {"status": "error", "error": f"Server {mgmt_ip} not found"}
+            ), 404
+
         result = dcim_manager.analyze_server(server_data)
-        return jsonify(result)
+        return jsonify(result), 502 if result.get("status") == "error" else 200
     except Exception as e:
         logger.error(f"Error analyzing server {mgmt_ip}: {str(e)}")
-        return jsonify({
-            "status": "error",
-            "error": str(e)
-        }), 500
+        return jsonify({"status": "error", "error": str(e)}), 500
 
-@server_dashboard.route('/api/servers/dcim/analyze', methods=['POST'])
+
+@server_dashboard.route("/api/servers/dcim/analyze", methods=["POST"])
 def analyze_servers_dcim():
     """Analyze multiple servers against DCIM"""
     try:
         if not dcim_manager.refresh_auth():
-            return jsonify({
-                "status": "error",
-                "error": "DCIM authentication required"
-            }), 401
-            
+            return jsonify(
+                {"status": "error", "error": "DCIM authentication required"}
+            ), 503
+
         data = request.get_json()
-        mgmt_ips = data.get('mgmt_ips')
-        
+        mgmt_ips = data.get("mgmt_ips")
+
         # Get servers data
         servers_data = {}
         if mgmt_ips:
             for ip in mgmt_ips:
                 server_data = get_server_manager().get_server(ip)
-                if server_data:
-                    servers_data[ip] = server_data
+                if not server_data:
+                    return jsonify(status="error", error="Unknown server"), 404
+                servers_data[ip] = server_data
         else:
             servers_data = get_server_manager().servers_data
-            
+
         results = dcim_manager.analyze_servers(servers_data)
-        return jsonify(results)
+        return jsonify(results), 502 if results.get("status") == "error" else 200
     except Exception as e:
         logger.error(f"Error analyzing servers: {str(e)}")
-        return jsonify({
-            "status": "error",
-            "error": str(e)
-        }), 500
+        return jsonify({"status": "error", "error": str(e)}), 500
 
-@server_dashboard.route('/api/servers/<mgmt_ip>/dcim/update', methods=['POST'])
+
+@server_dashboard.route("/api/servers/<mgmt_ip>/dcim/update", methods=["POST"])
 def update_server_dcim(mgmt_ip):
     """Update DCIM with server data"""
     try:
         if not dcim_manager.refresh_auth():
-            return jsonify({
-                "status": "error",
-                "error": "DCIM authentication required"
-            }), 401
-            
+            return jsonify(
+                {"status": "error", "error": "DCIM authentication required"}
+            ), 503
+
         data = request.get_json()
-        fields = data.get('fields', [])
+        fields = data.get("fields", [])
         if not fields:
-            return jsonify({
-                "status": "error",
-                "error": "No fields specified"
-            }), 400
-            
+            return jsonify({"status": "error", "error": "No fields specified"}), 400
+
         server_data = get_server_manager().get_server(mgmt_ip)
         if not server_data:
-            return jsonify({
-                "status": "error",
-                "error": f"Server {mgmt_ip} not found"
-            }), 404
-            
+            return jsonify(
+                {"status": "error", "error": f"Server {mgmt_ip} not found"}
+            ), 404
+
         result = dcim_manager.update_server(server_data, fields)
-        return jsonify(result)
+        return jsonify(result), 502 if result.get("status") == "error" else 200
     except Exception as e:
         logger.error(f"Error updating DCIM for server {mgmt_ip}: {str(e)}")
-        return jsonify({
-            "status": "error",
-            "error": str(e)
-        }), 500
+        return jsonify({"status": "error", "error": str(e)}), 500
 
-@server_dashboard.route('/api/servers/dcim/update', methods=['POST'])
+
+@server_dashboard.route("/api/servers/dcim/update", methods=["POST"])
 def update_servers_dcim():
     """Update DCIM with multiple servers data"""
     try:
         if not dcim_manager.refresh_auth():
-            return jsonify({
-                "status": "error",
-                "error": "DCIM authentication required"
-            }), 401
-            
+            return jsonify(
+                {"status": "error", "error": "DCIM authentication required"}
+            ), 503
+
         data = request.get_json()
-        updates = data.get('updates', {})
+        updates = data.get("updates", {})
         if not updates:
-            return jsonify({
-                "status": "error",
-                "error": "No updates specified"
-            }), 400
-            
+            return jsonify({"status": "error", "error": "No updates specified"}), 400
+
         # Prepare updates with server data
         server_updates = {}
         for ip, fields in updates.items():
             server_data = get_server_manager().get_server(ip)
-            if server_data:
-                server_updates[ip] = {
-                    'server_data': server_data,
-                    'fields': fields
-                }
-            
+            if not server_data:
+                return jsonify(status="error", error="Unknown server"), 404
+            server_updates[ip] = {"server_data": server_data, "fields": fields}
+
         results = dcim_manager.update_servers(server_updates)
-        return jsonify(results)
+        return jsonify(results), 502 if results.get("status") == "error" else 200
     except Exception as e:
         logger.error(f"Error updating servers in DCIM: {str(e)}")
-        return jsonify({
-            "status": "error",
-            "error": str(e)
-        }), 500 
+        return jsonify({"status": "error", "error": str(e)}), 500

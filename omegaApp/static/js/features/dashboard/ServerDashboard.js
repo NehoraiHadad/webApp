@@ -248,7 +248,7 @@ export default class ServerDashboard {
                 </div>
                 <h3>אין נתוני שרתים</h3>
                 <p>לא נמצאו קבצי JSON בתיקיית הנתונים</p>
-                <p class="empty-state-path">נתיב: omegaApp/data/servers/</p>
+                <p class="empty-state-path">נתיב: instance/servers/</p>
                 <div class="empty-state-help">
                     <p>כדי להתחיל:</p>
                     <ol>
@@ -273,6 +273,14 @@ export default class ServerDashboard {
                 const result = await ServerDashboardService.bulkUpdateDCIM(updates);
                 if (result.status === 'success') {
                     // Reload servers to get updated DCIM status
+                    if (updates.analyze_all) {
+                        for (const server of this.servers) {
+                            const row = result.results[server.mgmt_ip];
+                            if (row) Object.assign(server, {dcim_status:row.status, dcim_differences:row.differences || []});
+                        }
+                        this.switchView();
+                        return;
+                    }
                     await this.loadServers();
                     this.showSuccess('עודכן בהצלחה ב-DCIM');
                 } else {
@@ -329,4 +337,4 @@ export default class ServerDashboard {
             loadingEl.remove();
         }
     }
-} 
+}

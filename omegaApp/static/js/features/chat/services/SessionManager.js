@@ -2,19 +2,24 @@ class SessionManager {
     constructor() {
         this.currentSessionId = this.getOrCreateSessionId();
         this.messageHistory = [];
+        this.loadSessionState(this.currentSessionId);
+    }
+
+    key(name) {
+        return [document.documentElement.dataset.user, name].join(':');
     }
 
     getOrCreateSessionId() {
-        let sessionId = localStorage.getItem('chat_session_id');
+        let sessionId = sessionStorage.getItem(this.key('chat_session_id'));
         if (!sessionId) {
-            sessionId = 'session_' + Date.now();
-            localStorage.setItem('chat_session_id', sessionId);
+            sessionId = crypto.randomUUID();
+            sessionStorage.setItem(this.key('chat_session_id'), sessionId);
         }
         return sessionId;
     }
 
     getLastActiveSession() {
-        return localStorage.getItem('last_active_session');
+        return sessionStorage.getItem(this.key('last_active_session'));
     }
 
     getCurrentMessages() {
@@ -26,7 +31,7 @@ class SessionManager {
         this.saveCurrentState();
         
         this.currentSessionId = sessionId;
-        localStorage.setItem('last_active_session', sessionId);
+        sessionStorage.setItem(this.key('last_active_session'), sessionId);
         
         // Load new session state
         await this.loadSessionState(sessionId);
@@ -38,13 +43,13 @@ class SessionManager {
             lastUpdate: Date.now()
         };
         
-        localStorage.setItem(`chat_state_${this.currentSessionId}`, JSON.stringify(chatState));
+        sessionStorage.setItem(this.key(`chat_state_${this.currentSessionId}`), JSON.stringify(chatState));
         this.updateRecentSessions();
     }
 
     async loadSessionState(sessionId) {
         try {
-            const savedState = localStorage.getItem(`chat_state_${sessionId}`);
+            const savedState = sessionStorage.getItem(this.key(`chat_state_${sessionId}`));
             if (savedState) {
                 const state = JSON.parse(savedState);
                 this.messageHistory = state.messageHistory || [];
@@ -58,7 +63,7 @@ class SessionManager {
     }
 
     updateRecentSessions() {
-        const recentSessions = JSON.parse(localStorage.getItem('recent_chat_sessions') || '[]');
+        const recentSessions = JSON.parse(sessionStorage.getItem(this.key('recent_chat_sessions')) || '[]');
         const sessionInfo = {
             id: this.currentSessionId,
             lastUpdate: Date.now(),
@@ -77,8 +82,8 @@ class SessionManager {
             .sort((a, b) => b.lastUpdate - a.lastUpdate)
             .slice(0, 10);
         
-        localStorage.setItem('recent_chat_sessions', JSON.stringify(sortedSessions));
+        sessionStorage.setItem(this.key('recent_chat_sessions'), JSON.stringify(sortedSessions));
     }
 }
 
-export default SessionManager; 
+export default SessionManager;

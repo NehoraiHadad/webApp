@@ -15,7 +15,7 @@ export class IssuesManager {
         this.loadIssues();
         
         // Add JIRA sync interval
-        this.startJiraSync();
+        document.getElementById('sync-jira')?.addEventListener('click', () => this.syncJiraIssues());
         
         console.log('=== IssuesManager Constructor End ===');
     }
@@ -145,10 +145,10 @@ export class IssuesManager {
                 throw new Error('Invalid response format');
             }
             
-            this.renderIssues(issues);
+            this.renderIssues(issues.map(issueForDisplay));
         } catch (error) {
             console.error('Error loading issues:', error);
-            this.showNotification('שגיאה בטעינת התקלות', 'error');
+            showNotification('שגיאה בטעינת התקלות', 'error');
         }
     }
 
@@ -282,7 +282,7 @@ export class IssuesManager {
     async showIssueDetails(issueId) {
         try {
             const response = await fetch(`/issues/${issueId}`);
-            const issue = await response.json();
+            const issue = issueForDisplay(await response.json());
             
             if (!response.ok) throw new Error(issue.error || 'Failed to fetch issue details');
             
@@ -589,12 +589,6 @@ export class IssuesManager {
         }
     }
 
-    startJiraSync() {
-        // Sync JIRA issues every 5 minutes
-        this.syncJiraIssues();
-        setInterval(() => this.syncJiraIssues(), 5 * 60 * 1000);
-    }
-
     async syncJiraIssues() {
         try {
             const response = await fetch('/issues/sync-jira', {
@@ -624,7 +618,7 @@ export class IssuesManager {
         } catch (error) {
             console.error('Error syncing JIRA issues:', error);
             // Don't show notification for sync errors to avoid spam
-            logger.error('Failed to sync JIRA issues:', error);
+            showNotification('error', 'סנכרון Jira נכשל');
         }
     }
 
@@ -715,19 +709,11 @@ export class IssuesManager {
             spinner.style.display = 'block';
             submitBtn.disabled = true;
 
-            // Get user info first
-            const userResponse = await fetch('/issues/user/info');
-            const userData = await userResponse.json();
-            
-            if (!userData.success) {
-                throw new Error('Failed to get user information');
-            }
-
             const formData = new FormData(event.target);
             const issueData = Object.fromEntries(formData.entries());
             
             // Add the user's display name as created_by
-            issueData.created_by = userData.user.displayName;
+
 
             console.log('Sending issue data:', issueData);
 
@@ -827,4 +813,13 @@ function prepareIssueData(issueData) {
     }
     
     return issueData;
-} 
+}
+function issueForDisplay(raw) {
+    const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
+    const issue = {...raw, id: Number(raw.id)};
+    if (typeof issue.jira_url !== 'string' || !/^https?:\/\//i.test(issue.jira_url)) issue.jira_url = '';
+    for (const [key,value] of Object.entries(issue)) {
+        if (typeof value === 'string') issue[key] = value.replace(/[&<>"']/g, c => entities[c]);
+    }
+    return issue;
+}

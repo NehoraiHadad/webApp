@@ -45,39 +45,31 @@ class ServerDashboardService {
 
     async bulkUpdateDCIM(updates) {
         try {
-            const response = await ErrorHandler.retryOperation(async () => {
-                const endpoint = updates.analyze_all ? 
-                    `${this.baseUrl}/dcim/analyze` :
-                    `${this.baseUrl}/dcim/update`;
+            const endpoint = updates.analyze_all ?
+                `${this.baseUrl}/dcim/analyze` :
+                `${this.baseUrl}/dcim/update`;
 
-                const res = await fetch(endpoint, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json'
-                    },
-                    body: JSON.stringify(updates)
-                });
-
-                if (!res.ok) {
-                    const errorData = await res.json().catch(() => ({}));
-                    throw Object.assign(new Error(errorData.message || `HTTP error! status: ${res.status}`), {
-                        status: res.status,
-                        result: errorData
-                    });
-                }
-
-                return res;
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify(updates)
             });
+
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                throw Object.assign(new Error(errorData.message || `HTTP error! status: ${response.status}`), {
+                    status: response.status,
+                    result: errorData
+                });
+            }
 
             const data = await response.json();
 
             if (data.status === 'success') {
-                return {
-                    success: true,
-                    updatedServers: data.updatedServers || [],
-                    failedServers: data.failedServers || []
-                };
+                return data;
             } else {
                 throw new Error(data.message || 'Failed to update servers in DCIM');
             }
@@ -88,4 +80,4 @@ class ServerDashboardService {
     }
 }
 
-export default new ServerDashboardService(); 
+export default new ServerDashboardService();

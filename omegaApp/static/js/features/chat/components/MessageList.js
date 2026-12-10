@@ -19,34 +19,15 @@ class MessageList {
         const messageDiv = document.createElement('div');
         messageDiv.className = `chat-message ${sender}-message${isError ? ' error' : ''}`;
         
-        if (sender === 'bot' && text && text.includes('thinking-container')) {
-            this.addThinkingMessage(messageDiv, text);
-        } else {
-            messageDiv.innerHTML = `<div class="message-text">${this.formatMessage(text || '')}</div>`;
-        }
-        
+        const content = document.createElement('div');
+        content.className = 'message-text';
+        content.style.whiteSpace = 'pre-wrap';
+        content.textContent = text || '';
+        messageDiv.appendChild(content);
         this.container.appendChild(messageDiv);
         this.scrollToBottom();
         
         return messageDiv;
-    }
-
-    addThinkingMessage(messageDiv, content) {
-        messageDiv.innerHTML = content;
-        
-        const thinkingContent = messageDiv.querySelector('.thinking-content');
-        if (thinkingContent) {
-            thinkingContent.classList.add('collapsed');
-        }
-        
-        const thinkingHeader = messageDiv.querySelector('.thinking-header');
-        if (thinkingHeader && thinkingContent) {
-            thinkingHeader.addEventListener('click', () => {
-                thinkingContent.classList.toggle('collapsed');
-                const toggle = thinkingHeader.querySelector('.thinking-toggle');
-                if (toggle) toggle.classList.toggle('expanded');
-            });
-        }
     }
 
     addTypingIndicator() {
@@ -73,13 +54,6 @@ class MessageList {
         }
     }
 
-    formatMessage(text) {
-        // Basic formatting for now - will be moved to MessageFormatter service
-        return text
-            .replace(/\n/g, '<br>')
-            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-            .replace(/\*(.*?)\*/g, '<em>$1</em>');
-    }
 }
 
-export default MessageList; 
+export default MessageList;

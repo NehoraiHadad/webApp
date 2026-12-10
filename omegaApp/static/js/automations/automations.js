@@ -8,7 +8,7 @@ class AutomationManager {
     constructor() {
         this.automations = new Map();
         this.circles = new Map();
-        this.userId = "admin";
+        this.userId = document.documentElement.dataset.user;
         this.serverService = new ServerService(window.location.origin);
         this.ui = new AutomationUI();
 
@@ -86,7 +86,7 @@ class AutomationManager {
                         newAutomation.update(automation);
                         newAutomation.display = true;
                         this.automations.set(newAutomation.id, newAutomation);
-                        showNotification('האוטומציה החלה בהצלחה', 'success');
+                        showNotification('האוטומציה נכנסה לתור', 'success');
                     });
                 });
             }
@@ -151,6 +151,13 @@ class AutomationManager {
             (id) => this.hideAutomation(id),
             (automation) => {
                 const { deleteBtn, stopBtn } = this.ui.showAutomationModal(automation);
+                this.ui.modalForm.querySelector('.start-approved')?.addEventListener('click', async () => {
+                    try {
+                        await this.serverService.initiateAutomation('server_upgrade', automation.id);
+                        this.ui.hideModal();
+                        showNotification('השדרוג אושר ונכנס לתור', 'success');
+                    } catch (error) { showNotification(error.message, 'error'); }
+                });
                 if (deleteBtn) {
                     deleteBtn.addEventListener('click', () => {
                         this.untrackAutomation(automation.id);
@@ -161,7 +168,7 @@ class AutomationManager {
                     stopBtn.addEventListener('click', async () => {
                         try {
                             await this.serverService.stopAutomation(automation.id);
-                            showNotification('האוטומציה נעצרה בהצלחה', 'success');
+                            showNotification('בקשת העצירה התקבלה', 'success');
                             this.ui.hideModal();
                         } catch (error) {
                             console.error('Failed to stop automation:', error);
@@ -257,4 +264,4 @@ window.copyCode = function () {
         console.error('Copy failed:', error);
         showNotification('שגיאה בהעתקת הקוד', 'error');
     }
-}; 
+};

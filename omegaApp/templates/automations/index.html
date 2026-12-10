@@ -7,17 +7,17 @@
     <h1>לחיים קלים 🥂</h1>
     <div class="cards">
         {% for card in cards %}
-        <div class="card" data-id="{{card.id}}">
+        <button type="button" class="card" data-id="{{card.id}}">
             <h2 class="card-title">{{card.name}}</h2>
             <p>{{card.description}}</p>
-        </div>
+        </button>
         {%endfor%}
 
-        <div id="modal" class="modal">
+        <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="automation-title">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h2 class="modal-title"></h2>
-                    <span class="modal-close">&times;</span>
+                    <h2 class="modal-title" id="automation-title"></h2>
+                    <button type="button" class="modal-close" aria-label="סגירה">&times;</button>
                 </div>
                 <div id="modal-body">
                     <form id="modal-form">
