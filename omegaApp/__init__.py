@@ -14,6 +14,7 @@ from .auth import DCIMTransport
 from .automation_manager import AutomationManager
 from .llm_client import LLMClient
 from .logger_manager import LoggerManager
+from .modules.dcim_client import check_dcim
 from .panel_ports import sync_ports
 from .security import authorize
 
@@ -60,6 +61,7 @@ def create_app(test_config=None):
         USER_NAME_CENTRAL=os.environ.get("CENTRAL_USER_NAME"),
         PASSWORD_CENTRAL=os.getenv("CENTRAL_PASSWORD"),
         DCIM_BASE_URL=os.getenv("DCIM_BASE_URL"),
+        DCIM_OPENAPI_FILE=os.getenv("DCIM_OPENAPI_FILE"),
         DCIM_PASSWORD=os.getenv("DCIM_PASSWORD"),
         DCIM_USER=os.getenv("DCIM_USER"),
         MODEL_NAME=os.getenv("MODEL_NAME"),
@@ -95,6 +97,7 @@ def create_app(test_config=None):
     app.before_request(authorize)
     db.init_app(app)
     app.cli.add_command(sync_ports)
+    app.cli.add_command(check_dcim)
     register_blueprints(app)
     with app.app_context():
         translation_manager.refresh_translations()

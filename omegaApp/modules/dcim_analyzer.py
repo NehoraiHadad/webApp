@@ -14,11 +14,21 @@ class DCIMMatchStatus(Enum):
 
 FIELDS = {
     "hostname": ("name", "שם שרת"),
-    "serial": ("serial_number", "מספר סידורי"),
+    "serial": ("serialNumber", "מספר סידורי"),
     "location.data_center": ("location", "מיקום"),
-    "model": ("model", "דגם"),
+    "model": ("modelName", "דגם"),
     "vendor": ("manufacturer", "יצרן"),
 }
+
+
+ALIASES = {"serialNumber": ("serial_number", "serial"), "modelName": ("model",)}
+
+
+def asset_field(data, field):
+    return next(
+        (key for key in (field, *ALIASES.get(field, ())) if data.get(key) is not None),
+        field,
+    )
 
 
 class DCIMAnalyzer:
@@ -98,7 +108,7 @@ class DCIMAnalyzer:
                 ).casefold()
                 if expected and observed and expected != observed:
                     raise ValueError("Conflicting serial numbers")
-                return details
+                return {**details, "id": matches[0]["id"]}
         return None
 
     def _compare_server_data(self, server_data: Dict, dcim_data: Dict) -> List[Dict]:
@@ -110,7 +120,9 @@ class DCIMAnalyzer:
         # Define fields to compare
         for server_field, (dcim_field, field_display) in FIELDS.items():
             server_value = self._get_nested_value(server_data, server_field)
-            dcim_value = self._get_nested_value(dcim_data, dcim_field)
+            dcim_value = self._get_nested_value(
+                dcim_data, asset_field(dcim_data, dcim_field)
+            )
 
             if server_value != dcim_value:
                 differences.append(
@@ -155,7 +167,7 @@ class DCIMAnalyzer:
                     dcim_field, _ = FIELDS[field]
                     value = self._get_nested_value(server_data, field)
                     if value is not None:
-                        update_data[dcim_field] = value
+                        update_data[asset_field(dcim_server, dcim_field)] = value
                         selected.append(field)
 
             # Perform update

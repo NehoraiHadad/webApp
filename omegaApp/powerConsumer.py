@@ -9,7 +9,7 @@ from flask import (
 )
 
 import requests
-from .auth import transport
+from .modules.dcim_client import DCIMClient
 
 bp = Blueprint("powerConsumer", __name__, url_prefix="/powerConsumer")
 
@@ -105,80 +105,36 @@ def fetch_assets(query: str, assets_type: str = None):
 
 
 def search_assets(query: str, assets_type: str = None, returnItemsLimit: int = 100):
-    error = None
-    assets = []
-
     try:
-        response = transport().request(
-            "GET",
-            "assets/search",
-            params={
-                "q": query,
-                "type": assets_type,
-                "returnItemsLimit": returnItemsLimit,
-            },
+        rows = DCIMClient().get_all_assets(
+            limit=returnItemsLimit, type=assets_type, query=query
         )
-
-        if response.status_code == 200:
-            response = response.json()
-            if len(response) > 0:
-                for asset in response:
-                    if asset["type"] not in [
-                        "generic-equipment",
-                        "rack-mount-pdu",
-                        "rack",
-                        "patch-panel",
-                        "server-room",
-                    ]:
-                        assets.append(asset)
-                    elif assets_type == asset["type"]:
-                        assets.append(asset)
-                print(f"  ----  Found {len(response)} items in '{query}' query")
-                print(f"  ----  Found {len(assets)} relevant items")
-            else:
-                print(f"Not found assets of type -- {assets_type}")
-                error = "לא מצאתי מה שחיפשת..."
-        else:
-            error = "יש לנו פה איזו בעיה  - נסה שוב"
-
-    except requests.RequestException as e:
-        print(f"Network error in search_assets: {str(e)}")
-        error = "בעיית תקשורת - נסה שוב מאוחר יותר"
-    except Exception as e:
-        print(f"Error in search_assets: {str(e)}")
-        error = "אירעה שגיאה - נסה שוב"
-
-    return error, assets
+    except (ValueError, requests.RequestException):
+        return "שירות DCIM אינו זמין", []
+    excluded = {
+        "generic-equipment",
+        "rack-mount-pdu",
+        "rack",
+        "patch-panel",
+        "server-room",
+    }
+    assets = [
+        row
+        for row in rows
+        if row.get("type") == assets_type or row.get("type") not in excluded
+    ]
+    return (None if assets else "לא מצאתי מה שחיפשת..."), assets
 
 
 def get_all_asset_info_by_ids(assets: list):
-    assets_dict = {}
-
-    for asset in assets:
-        data = get_assete_by_id(asset["id"])
-        assets_dict[asset["id"]] = {}
-        assets_dict[asset["id"]]["basic_data"] = asset
-        assets_dict[asset["id"]]["data"] = data
-
-    return assets_dict
-
-
-def get_assete_by_id(id: str):
-
-    try:
-        response = transport().asset(id)
-        response.raise_for_status()  # יזרוק חריגה אם הסטטוס לא 200
-        asset_data = response.json()
-        return asset_data
-    except requests.RequestException as e:
-        print(f"Network error in get_assete_by_id: {str(e)}")
-        return {}
-    except ValueError as e:
-        print(f"JSON decode error in get_assete_by_id: {str(e)}")
-        return {}
-    except Exception as e:
-        print(f"Error in get_assete_by_id: {str(e)}")
-        return {}
+    client = DCIMClient()
+    return {
+        asset["id"]: {
+            "basic_data": asset,
+            "data": client.get_asset_details(asset["id"]),
+        }
+        for asset in assets
+    }
 
 
 def get_power_consumer_items(assets_data_dict: dict):

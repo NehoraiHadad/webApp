@@ -2,7 +2,9 @@
 
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
+
+from .modules.ita_search import SearchContract
 
 import requests
 from flask import current_app
@@ -12,6 +14,22 @@ class DCIMTransport:
     def __init__(self, config):
         self.config = config
         self.base = (config.get("DCIM_BASE_URL") or "").rstrip("/")
+        if self.base:
+            url = urlsplit(self.base)
+            if (
+                url.scheme != "https"
+                or not url.hostname
+                or url.username
+                or url.password
+                or url.query
+                or url.fragment
+            ):
+                raise ValueError(
+                    "DCIM_BASE_URL must be an HTTPS server or API base URL"
+                )
+            if not url.path:
+                self.base += "/api/current"
+        self.search_contract = SearchContract.load(config.get("DCIM_OPENAPI_FILE"))
         self.verify = config.get("DCIM_CA", True)
         self.token = None
         self.expires = 0
@@ -38,7 +56,13 @@ class DCIMTransport:
                     timeout=(4, 15),
                 )
                 response.raise_for_status()
-                self.token = response.json()["token"]
+                payload = response.json()
+                token = payload.get("token") if isinstance(payload, dict) else None
+                if not isinstance(token, str) or not token.strip():
+                    raise ValueError(
+                        "ITA authentication response did not include a token"
+                    )
+                self.token = token
                 self.expires = time.monotonic() + 240
             return {
                 "Authorization": "bearer " + self.token,

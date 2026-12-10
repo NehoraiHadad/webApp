@@ -201,18 +201,28 @@ def get_all_panel_from_dcim():
     try:
         with FileLock(current_app.config["DATABASE"] + ".pull.lock", timeout=0):
             revision = db.execute("PRAGMA data_version").fetchone()[0]
+            client = DCIMClient()
+            can_reconcile = bool(
+                current_app.extensions["dcim_transport"].search_contract.offset
+            )
+            assets = (
+                client.iter_assets("patch-panel")
+                if can_reconcile
+                else client.get_all_assets(type="patch-panel")
+            )
             rows = [
                 create_patch_panel_item(p)
-                for p in DCIMClient().iter_assets("patch-panel")
+                for p in assets
                 if not any(tag in p["name"].lower() for tag in ("tap", "חד סיב"))
             ]
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 if revision != db.execute("PRAGMA data_version").fetchone()[0]:
                     abort(409, "Data changed during synchronization; retry")
-                db.execute(
-                    "UPDATE panels SET status='False' WHERE dcim_id NOT IN (SELECT panel_id FROM panel_sync)"
-                )
+                if can_reconcile:
+                    db.execute(
+                        "UPDATE panels SET status='False' WHERE dcim_id NOT IN (SELECT panel_id FROM panel_sync)"
+                    )
                 for row in rows:
                     fields = ", ".join(row)
                     updates = ", ".join(
@@ -225,7 +235,14 @@ def get_all_panel_from_dcim():
                         tuple(row.values()),
                     )
         return jsonify(
-            status="success", message=f"סונכרנו {len(rows)} פאנלים", count=len(rows)
+            status="success",
+            count=len(rows),
+            reconciled=can_reconcile,
+            message=(
+                f"סונכרנו {len(rows)} פאנלים"
+                if can_reconcile
+                else f"עודכנו {len(rows)} פאנלים שהוחזרו בחיפוש. פאנלים שלא הוחזרו שמרו על מצבם"
+            ),
         )
     except Timeout:
         abort(409, "Synchronization in progress")
@@ -235,6 +252,8 @@ def get_all_panel_from_dcim():
 
 
 def create_patch_panel_item(item):
+    if item.get("type", "patch-panel") != "patch-panel":
+        raise ValueError("Unexpected asset type in the panel search")
     location = item["location"].split("/")
     if len(location) > 6:
         location.pop(1)

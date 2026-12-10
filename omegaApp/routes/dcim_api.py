@@ -1,3 +1,4 @@
+import requests
 from werkzeug.exceptions import BadRequest
 from flask import Blueprint, jsonify, request
 from ..modules.dcim_manager import DCIMManager
@@ -174,6 +175,10 @@ def get_asset_details(asset_id):
                 {"status": "not_found", "message": f"Asset {asset_id} not found"}
             ), 404
 
+    except requests.HTTPError as error:
+        if error.response.status_code == 404:
+            return jsonify(status="not_found", message="Asset not found"), 404
+        return jsonify(status="error", error="IT Advisor asset lookup failed"), 502
     except Exception as e:
         logger.error(f"Error getting DCIM asset details: {str(e)}")
         return jsonify({"status": "error", "error": str(e)}), 500
@@ -188,12 +193,19 @@ def update_asset(asset_id):
 
     try:
         update_data = request.get_json()
-        if not update_data:
+        if not isinstance(update_data, (list, dict)) or not update_data:
             return jsonify({"status": "error", "error": "No update data provided"}), 400
 
         result = dcim_manager.client.update_asset(asset_id, update_data)
         return jsonify({"status": "success", "data": result})
 
+    except BadRequest:
+        raise
+    except requests.HTTPError as error:
+        status = error.response.status_code
+        return jsonify(
+            status="error", error="IT Advisor rejected the asset update"
+        ), status if status in (400, 404, 409, 422) else 502
     except Exception as e:
         logger.error(f"Error updating DCIM asset: {str(e)}")
         return jsonify({"status": "error", "error": str(e)}), 500
