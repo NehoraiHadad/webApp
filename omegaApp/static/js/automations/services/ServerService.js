@@ -39,19 +39,6 @@ export class ServerService {
         }
     }
 
-    async startAutomation(params) {
-        try {
-            const prepareResponse = await this.prepareAutomation(params);
-            
-            await this.initiateAutomation(params.automation_type, prepareResponse.instance_id);
-            
-            return prepareResponse;
-        } catch (error) {
-            console.error('Server error:', error);
-            throw new Error(error.message || 'שגיאה בהתחלת האוטומציה');
-        }
-    }
-
     async prepareAutomation(params) {
         try {
             const prepareParams = {
@@ -81,29 +68,26 @@ export class ServerService {
         }
     }
 
-    async initiateAutomation(automationType, instanceId) {
-        console.log(automationType, instanceId);
-        try {
-            const response = await fetch(`${this.baseUrl}/api/automations/start-automation`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    automation_type: automationType,
-                    instance_id: instanceId
-                })
-            });
+    preview(id) {
+        return utils.fetchData(`${this.baseUrl}/api/automations/${encodeURIComponent(id)}/preview`, {method: 'POST'});
+    }
 
-            if (!response.ok) {
-                throw new Error('נכשלה התחלת האוטומציה');
-            }
+    initiateAutomation(automationType, instanceId, fingerprint) {
+        return utils.fetchData(`${this.baseUrl}/api/automations/start-automation`, {
+            method: 'POST',
+            body: JSON.stringify({automation_type: automationType, instance_id: instanceId, fingerprint})
+        });
+    }
 
-            return true;
-        } catch (error) {
-            console.error('Initiate automation error:', error);
-            throw error;
-        }
+    acknowledge(job) {
+        return utils.fetchData(`${this.baseUrl}/api/automations/${encodeURIComponent(job.id)}/ack`, {
+            method: 'POST',
+            body: JSON.stringify({fingerprint: job.plan_fingerprint, attempt: job.attempt, wait_event: job.wait_event})
+        });
+    }
+
+    events(id) {
+        return utils.fetchData(`${this.baseUrl}/api/automations/${encodeURIComponent(id)}/events`);
     }
 
     async fetchAutomations(userId) {

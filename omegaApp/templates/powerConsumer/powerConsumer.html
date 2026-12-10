@@ -28,15 +28,16 @@
                     </div>
                 </div>
 
-                {% if assets[asset].get("power_consumer", {}).get("estimatedLoad") is number %}
+                {% set estimate = estimates[asset] %}
+                {% if estimate %}
                 <div class="power-info">
                     <h2>צריכת חשמל ועלויות</h2>
                     <div class="power-stats">
                         <div class="stat-box">
-                            <h3>צריכת חשמל נוכחית</h3>
+                            <h3>הספק משוער</h3>
                             <div class="power-data">
-                                <span class="power-value" data-watts="{{ assets[asset]['power_consumer']['estimatedLoad'] }}">
-                                    {{ assets[asset]["power_consumer"]["estimatedLoad"] }} וואט
+                                <span class="power-value" data-watts="{{ estimate.powerValue }}">
+                                    {{ estimate.powerValue }} וואט
                                 </span>
                             </div>
                         </div>
@@ -63,47 +64,21 @@
                                     </button>
                                 </div>
                             </div>
-                            <canvas id="powerChart_{{ asset }}" width="400" height="200"></canvas>
+                            <canvas data-estimate='{{ estimate|tojson }}' id="powerChart_{{ asset }}" width="400" height="200"></canvas>
                         </div>
+                        <p>אומדן לפי {{ estimate.tariff }} ₪ לקוט״ש ומכפיל נלווים {{ estimate.overhead }}</p>
                         <div class="costs-grid">
+                            {% for title, costs in [('עלות חשמל בלבד', estimate.basicCosts), ('עלות כולל נלווים', estimate.totalCosts)] %}
                             <div class="cost-column">
-                                <h4>עלות חשמל בלבד</h4>
+                                <h4>{{ title }}</h4>
+                                {% for cost in costs %}
                                 <div class="cost-item">
-                                    <span>שעה:</span>
-                                    <span>{{ '%0.2f' % ((assets[asset]["power_consumer"]["estimatedLoad"]|int /1000) * 0.4) }} ₪</span>
+                                    <span>{{ estimate.labels[loop.index0] }}</span>
+                                    <span>{{ '%.2f'|format(cost) }} ₪</span>
                                 </div>
-                                <div class="cost-item">
-                                    <span>יום:</span>
-                                    <span>{{ '%0.2f' % (((assets[asset]["power_consumer"]["estimatedLoad"]|int /1000) * 24) * 0.4) }} ₪</span>
-                                </div>
-                                <div class="cost-item">
-                                    <span>חודש:</span>
-                                    <span>{{ '%0.2f' % ((((assets[asset]["power_consumer"]["estimatedLoad"]|int /1000) * 24) * 30) * 0.4) }} ₪</span>
-                                </div>
-                                <div class="cost-item">
-                                    <span>שנה:</span>
-                                    <span>{{ '%0.2f' % (((((assets[asset]["power_consumer"]["estimatedLoad"]|int /1000) * 24) * 30) * 12) * 0.4) }} ₪</span>
-                                </div>
+                                {% endfor %}
                             </div>
-                            <div class="cost-column">
-                                <h4>עלות כולל נלווים</h4>
-                                <div class="cost-item">
-                                    <span>שעה:</span>
-                                    <span>{{ '%0.2f' % (((assets[asset]["power_consumer"]["estimatedLoad"]|int /1000) * 0.4 * 1.7)) }} ₪</span>
-                                </div>
-                                <div class="cost-item">
-                                    <span>יום:</span>
-                                    <span>{{ '%0.2f' % ((((assets[asset]["power_consumer"]["estimatedLoad"]|int /1000) * 24) * 0.4) * 1.7)}} ₪</span>
-                                </div>
-                                <div class="cost-item">
-                                    <span>חודש:</span>
-                                    <span>{{ '%0.2f' % (((((assets[asset]["power_consumer"]["estimatedLoad"]|int /1000) * 24) * 30) * 0.4) * 1.7)}} ₪</span>
-                                </div>
-                                <div class="cost-item">
-                                    <span>שנה:</span>
-                                    <span>{{ '%0.2f' % ((((((assets[asset]["power_consumer"]["estimatedLoad"]|int /1000) * 24) * 30) * 12) * 0.4) * 1.7)}} ₪</span>
-                                </div>
-                            </div>
+                            {% endfor %}
                         </div>
                     </div>
                 </div>

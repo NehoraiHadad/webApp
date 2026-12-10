@@ -39,6 +39,7 @@ export class AutomationCircle {
         
         this.element.classList.remove('active', 'completed', 'failed', 'stopped');
         
+        this.element.setAttribute('aria-label', `${this.automation.server_name} — ${this.automation.statusText}`);
         switch(status) {
             case 'completed':
                 textElement.textContent = '✔';
@@ -48,8 +49,19 @@ export class AutomationCircle {
                 textElement.textContent = '❕';
                 this.element.classList.add('failed');
                 break;
+            case 'review_required':
+            case 'recovery_required':
+                textElement.textContent = 'לבדיקה';
+                this.element.classList.add('failed');
+                break;
+            case 'queued':
+            case 'pending':
+            case 'draft':
+                textElement.textContent = status === 'queued' ? 'בתור' : 'טיוטה';
+                break;
+            case 'stopping':
             case 'stopped':
-                textElement.textContent = `${progress}%`;
+                textElement.textContent = status === 'stopping' ? 'בעצירה' : 'נעצר';
                 this.element.classList.add('stopped');
                 break;
             default:

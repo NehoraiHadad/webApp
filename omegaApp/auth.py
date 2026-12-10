@@ -4,10 +4,11 @@ import threading
 import time
 from urllib.parse import quote, urlsplit
 
-from .modules.ita_search import SearchContract
-
 import requests
 from flask import current_app
+
+from .modules.ita_search import SearchContract
+from .security import require_integration_write
 
 
 class DCIMTransport:
@@ -29,7 +30,13 @@ class DCIMTransport:
                 )
             if not url.path:
                 self.base += "/api/current"
-        self.search_contract = SearchContract.load(config.get("DCIM_OPENAPI_FILE"))
+        self.contract_error = None
+        try:
+            self.search_contract = SearchContract.load(config.get("DCIM_OPENAPI_FILE"))
+        except (AttributeError, KeyError, TypeError, ValueError, OSError):
+            self.search_contract = SearchContract()
+            self.contract_error = "Invalid or unreadable IT Advisor OpenAPI JSON"
+
         self.verify = config.get("DCIM_CA", True)
         self.token = None
         self.expires = 0
@@ -43,8 +50,14 @@ class DCIMTransport:
 
     def headers(self):
         with self.lock:
+            if self.contract_error:
+                raise ValueError(self.contract_error)
+            if self.verify is False:
+                raise ValueError("DCIM TLS certificate verification is required")
             if not self.base.startswith("https://"):
                 raise ValueError("Configure an HTTPS DCIM_BASE_URL")
+            if not self.config.get("DCIM_USER") or not self.config.get("DCIM_PASSWORD"):
+                raise ValueError("Configure IT Advisor credentials")
             if not self.token or time.monotonic() >= self.expires:
                 response = self.session().post(
                     self.base + "/authentication",
@@ -54,8 +67,9 @@ class DCIMTransport:
                     },
                     verify=self.verify,
                     timeout=(4, 15),
+                    allow_redirects=False,
                 )
-                response.raise_for_status()
+                self.check_response(response)
                 payload = response.json()
                 token = payload.get("token") if isinstance(payload, dict) else None
                 if not isinstance(token, str) or not token.strip():
@@ -69,18 +83,33 @@ class DCIMTransport:
                 "Accept": "application/json",
             }
 
+    @staticmethod
+    def check_response(response):
+        if 300 <= response.status_code < 400:
+            raise requests.HTTPError(
+                "Unexpected IT Advisor redirect", response=response
+            )
+        response.raise_for_status()
+
     def request(self, method, path, **kwargs):
+        method = method.upper()
+        read = method in ("GET", "HEAD", "OPTIONS")
+        if not read:
+            require_integration_write("dcim")
+        extra_headers = kwargs.pop("headers", {})
+
         for attempt in range(2):
             response = self.session().request(
                 method,
                 self.base + "/" + path.lstrip("/"),
-                headers=self.headers(),
+                headers={**extra_headers, **self.headers()},
+                allow_redirects=False,
                 verify=self.verify,
                 timeout=(4, 25),
                 **kwargs,
             )
-            if response.status_code != 401 or attempt:
-                response.raise_for_status()
+            if response.status_code != 401 or attempt or not read:
+                self.check_response(response)
                 return response
             with self.lock:
                 self.expires = 0

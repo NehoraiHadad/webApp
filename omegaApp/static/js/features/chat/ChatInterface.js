@@ -1,3 +1,4 @@
+import { ApiError, appUrl, fetchJson } from '../../core/http.js';
 import ChatWindow from './components/ChatWindow.js';
 import SessionManager from './services/SessionManager.js';
 
@@ -22,13 +23,7 @@ class ChatInterface {
         this.chatWindow.historyKey = this.sessionManager.key("recent_chat_sessions");
         this.isProcessing = false;
         
-        // Load initial state
-        const lastActiveSession = this.sessionManager.getLastActiveSession();
-        if (lastActiveSession) {
-            this.handleSessionSwitch(lastActiveSession);
-        }
-        
-        // Setup event listeners
+        this.renderConversation();
         this.setupEventListeners();
     }
 
@@ -41,54 +36,77 @@ class ChatInterface {
         });
     }
 
-    async handleSendMessage(message) {
+    renderConversation() {
+        this.chatWindow.updateMessages(this.sessionManager.getCurrentMessages());
+        const pending = this.sessionManager.pendingTurn();
+        if (pending) {
+            this.chatWindow.addMessage(pending.payload.message, 'user');
+            this.showRetry(pending);
+        }
+    }
+
+    showRetry(turn, message = 'טרם התקבלה תשובה. אפשר לבדוק שוב את מצב ההודעה.') {
+        const notice = this.chatWindow.addMessage(message, 'bot', true);
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = 'בדיקת ההודעה';
+        retry.addEventListener('click', () => this.handleSendMessage(turn.payload.message, turn));
+        notice.appendChild(retry);
+        this.retryNotice = notice;
+    }
+
+    async handleSendMessage(message, previous = null) {
         if (this.isProcessing) return;
-        
         this.isProcessing = true;
-
-        
+        this.retryNotice?.remove();
+        let turn;
         try {
-            // Add user message immediately
-            this.chatWindow.addMessage(message, 'user');
-            
-            // Send message to backend and get response
-            const response = await fetch('/chat/message', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Conversation-Id': this.sessionManager.currentSessionId
-                },
-                body: JSON.stringify({
-                    message,
-                    chat_history: this.sessionManager.getCurrentMessages()
-                })
-            });
-
-            if (!response.ok) {
-                throw new Error('Failed to send message');
+            const pending = this.sessionManager.pendingTurn();
+            turn = previous || (pending?.payload.message === message ? pending : null);
+            if (turn && turn.id !== pending?.id) return;
+            if (!turn) {
+                turn = this.sessionManager.startTurn(message);
+                this.chatWindow.addMessage(message, 'user');
             }
-
-            const data = await response.json();
-            
-            const botMessage = [data.response || data.message, data.question?.text]
-                .filter(Boolean).join('\n');
-            if (!botMessage) throw new Error("Empty model response");
-            // Add bot response to chat
-            this.chatWindow.addMessage(botMessage, 'bot');
-            
-            // Update session with new messages
+            const data = await this.requestTurn(turn);
+            if (data.delivery === 'in_progress') {
+                this.showRetry(turn, data.message);
+                return;
+            }
+            const answer = [data.response || data.message || data.error, data.question?.text]
+                .filter(value => typeof value === 'string' && value).join('\n');
+            if (!answer) throw new Error('Missing chat response');
+            this.chatWindow.addMessage(answer, 'bot', data.type === 'error');
             this.sessionManager.messageHistory.push(
-                { role: 'user', content: message },
-                { role: 'bot', content: botMessage }
+                {role: 'user', content: message},
+                {role: 'bot', content: answer, requestId: turn.id,
+                    shareWithModel: data.type === 'chat' || Boolean(data.requires_input)}
             );
             this.sessionManager.saveCurrentState();
-
-        } catch (error) {
-            console.error('Error sending message:', error);
-            this.chatWindow.showError('מצטער, אירעה שגיאה. אנא נסה שוב.');
+            this.sessionManager.finishTurn();
+        } catch {
+            if (turn) this.showRetry(turn);
+            else this.chatWindow.showError('לא ניתן לשמור את ההודעה בדפדפן.');
         } finally {
             this.isProcessing = false;
+        }
+    }
 
+    async requestTurn(turn) {
+        try {
+            return await fetchJson(appUrl('chat/message'), {
+                method: 'POST',
+                signal: AbortSignal.timeout(60000),
+                headers: {
+                    'X-Conversation-Id': this.sessionManager.currentSessionId,
+                    'Idempotency-Key': turn.id
+                },
+                json: turn.payload
+            });
+        } catch (error) {
+            if (!(error instanceof ApiError) || !error.payload ||
+                (error.status >= 500 && !error.payload.delivery)) throw error;
+            return {...error.payload, type: 'error'};
         }
     }
 
@@ -118,8 +136,9 @@ class ChatInterface {
     }
 
     async handleSessionSwitch(sessionId) {
+        if (this.isProcessing) return;
         await this.sessionManager.switchToSession(sessionId);
-        this.chatWindow.updateMessages(this.sessionManager.getCurrentMessages());
+        this.renderConversation();
     }
 }
 

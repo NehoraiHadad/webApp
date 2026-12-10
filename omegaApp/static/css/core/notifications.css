@@ -38,6 +38,8 @@
 
 .notification-close {
     margin-right: auto;
+    border: 0;
+    color: inherit;
     cursor: pointer;
     padding: 4px;
     border-radius: 50%;

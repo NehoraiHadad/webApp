@@ -1,225 +1,185 @@
-import { LogCharts } from './features/log_viewer/LogCharts.js';
+import { fetchJson } from './core/http.js';
+import { logHeader, LogCharts } from './features/log_viewer/LogCharts.js';
 
-let logCharts;
 
-// Event Listeners
-document.addEventListener('DOMContentLoaded', function() {
-    // Initialize charts
-    logCharts = new LogCharts();
-
-    // Restore previous state if it exists
-    restoreState();
-
-    // Set default dates only if no saved state
-    if (!sessionStorage.getItem('logViewerState')) {
-        const today = new Date();
-        document.getElementById('endDate').value = today.toISOString().split('T')[0];
-        document.getElementById('startDate').value = new Date(today.setDate(today.getDate() - 7)).toISOString().split('T')[0];
+function highlightedText(container, value, keyword) {
+    if (!keyword) {
+        container.textContent = value;
+        return;
     }
-
-    // Remove form submit listener and use button click instead
-    const searchButton = document.querySelector('.btn-search');
-    if (searchButton) {
-        searchButton.addEventListener('click', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            searchLogs();
-            return false;
-        });
+    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let offset = 0;
+    for (const match of value.matchAll(new RegExp(escaped, 'giu'))) {
+        container.append(document.createTextNode(value.slice(offset, match.index)));
+        const marked = document.createElement('mark');
+        marked.className = 'highlight';
+        marked.textContent = match[0];
+        container.append(marked);
+        offset = match.index + match[0].length;
     }
+    container.append(document.createTextNode(value.slice(offset)));
+}
 
-    // Add today's logs button listener
-    document.getElementById('showTodayBtn').addEventListener('click', function(e) {
-        e.preventDefault();
-        showTodayLogs();
-    });
-
-    // Add copy and download buttons listeners
-    document.getElementById('copyLogsBtn').addEventListener('click', copyLogs);
-    document.getElementById('downloadLogsBtn').addEventListener('click', downloadLogs);
-
-    // Initialize with saved state if exists, otherwise show today's logs
-    const savedState = sessionStorage.getItem('logViewerState');
-    if (savedState) {
-        searchLogs();
-    } else {
-        showTodayLogs();
+function renderLogs(target, groups, keyword) {
+    const fragment = document.createDocumentFragment();
+    let total = 0;
+    for (const [date, logs] of Object.entries(groups)) {
+        const heading = document.createElement('div');
+        heading.className = 'log-date';
+        heading.textContent = date;
+        fragment.append(heading);
+        for (const log of logs) {
+            const row = document.createElement('div');
+            row.className = 'log-line';
+            const severity = log.match(logHeader)?.[3];
+            if (severity) row.classList.add(`severity-${severity.toLowerCase()}`);
+            highlightedText(row, log, keyword);
+            fragment.append(row);
+            total += 1;
+        }
     }
+    target.replaceChildren(fragment);
+    document.dispatchEvent(new CustomEvent('logsUpdated', { detail: groups }));
+    return total;
+}
 
-    // Load initial logs when page loads
-    fetch('/api/logs/initial')
-        .then(response => response.json())
-        .then(data => {
-            if (data.logs) {
-                displayLogs({'recent': data.logs});
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('log-search-form');
+    const results = document.getElementById('logResults');
+    const status = document.getElementById('log-load-status');
+    const fields = form.elements;
+    const checkboxes = [...form.querySelectorAll('[name="severity"]')];
+    const stateKey = `omega.logs.${document.documentElement.dataset.user}`;
+    let activeRequest;
+
+    if (typeof Chart === 'function') new LogCharts();
+    fields.startDate.value = form.dataset.start;
+    fields.endDate.value = form.dataset.today;
+    let saved;
+    try {
+        saved = JSON.parse(sessionStorage.getItem(stateKey));
+        if (saved) {
+            for (const name of ['keyword', 'lineCount', 'startDate', 'endDate']) {
+                fields[name].value = saved[name] ?? fields[name].value;
             }
-        })
-        .catch(error => {
-            console.error('Error fetching initial logs:', error);
+            for (const checkbox of checkboxes) {
+                checkbox.checked = saved.severity?.includes(checkbox.value) ?? true;
+            }
+        }
+    } catch {
+        sessionStorage.removeItem(stateKey);
+    }
+
+    async function load(today) {
+        activeRequest?.abort();
+        const controller = new AbortController();
+        activeRequest = controller;
+        const params = Object.fromEntries(new FormData(form));
+        params.severity = checkboxes.filter(box => box.checked).map(box => box.value);
+        const url = new URL(today ? form.dataset.todayUrl : form.dataset.searchUrl, document.baseURI);
+        url.search = new URLSearchParams({
+            lineCount: params.lineCount,
+            ...(today ? {} : {
+                keyword: params.keyword,
+                start_date: params.startDate,
+                end_date: params.endDate,
+                severities: params.severity.join(',')
+            })
         });
+
+        results.setAttribute('aria-busy', 'true');
+        status.textContent = 'טוען לוגים…';
+        try {
+            const payload = await fetchJson(url, { signal: controller.signal });
+            if (controller.signal.aborted) return;
+            let groups = payload.results;
+            if (today) {
+                groups = { [form.dataset.today]: payload.logs.filter(log =>
+                    params.severity.length === 0 || params.severity.includes(log.match(logHeader)?.[3])) };
+            }
+            const total = renderLogs(results, groups, today ? '' : params.keyword);
+            status.textContent = total ? `${total} אירועים` : 'לא נמצאו לוגים מתאימים';
+            sessionStorage.setItem(stateKey, JSON.stringify({ ...params, today }));
+        } catch (error) {
+            if (!controller.signal.aborted) status.textContent = error.message;
+        } finally {
+            if (activeRequest === controller) results.setAttribute('aria-busy', 'false');
+        }
+    }
+
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        load(false);
+    });
+    document.getElementById('showTodayBtn').addEventListener('click', () => load(true));
+    document.getElementById('copyLogsBtn').addEventListener('click', async () => {
+        try {
+            await navigator.clipboard.writeText(results.innerText);
+            status.textContent = 'הלוגים הועתקו';
+        } catch {
+            status.textContent = 'העתקת הלוגים נכשלה';
+        }
+    });
+    document.getElementById('downloadLogsBtn').addEventListener('click', () => {
+        const url = URL.createObjectURL(new Blob([results.innerText], { type: 'text/plain;charset=utf-8' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'logs.txt';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    load(saved?.today ?? true);
 });
 
-// Log Search Functions
-function getSelectedSeverities() {
-    return Array.from(document.querySelectorAll('.severity-checkbox input:checked'))
-        .map(cb => cb.value);
-}
-
-function getLineCount() {
-    const lineCount = document.getElementById('lineCount').value;
-    return lineCount;
-}
-
-function searchLogs() {
-    const keyword = document.getElementById('keyword').value;
-    const startDate = document.getElementById('startDate').value;
-    const endDate = document.getElementById('endDate').value;
-    const severities = getSelectedSeverities();
-    const lineCount = getLineCount();
-    
-    // Save current state to session storage
-    saveCurrentState();
-    
-    fetch(`/api/logs/search?keyword=${encodeURIComponent(keyword)}&start_date=${startDate}&end_date=${endDate}&severities=${severities.join(',')}&lineCount=${lineCount}`)
-        .then(response => response.json())
-        .then(data => {
-            if (data.success) {
-                displayLogs(data.results, keyword, severities);
-            } else {
-                alert('Error: ' + data.error);
+document.addEventListener('DOMContentLoaded', () => {
+    const panel = document.getElementById('operation-status');
+    if (!panel) return;
+    const target = document.getElementById('operation-details');
+    const button = document.getElementById('refresh-operation-status');
+    async function refresh() {
+        if (button.disabled) return;
+        button.disabled = true;
+        target.textContent = 'טוען סטטוס…';
+        try {
+            const report = await fetchJson(panel.dataset.url);
+            const rows = [
+                ['סכמת מסד', report.database.ready ? 'עדכנית' : 'דורשת שדרוג'],
+                ...Object.entries(report.integrations).map(([key, service]) => [
+                    { ucs: 'UCS', dcim: 'DCIM', jira: 'Jira', model: 'מודל' }[key] || key,
+                    service.configured
+                        ? (service.write_enabled ? 'כתיבה מופעלת' : 'מוגדר')
+                        : (service.state === 'contract_error' ? 'מפרט API לא תקין' : 'הגדרה חסרה'),
+                ]),
+                ['עדכון מלאי פאנלים', report.panel_inventory?.finished_at || 'אין תמונת מלאי'],
+                ...(report.worker_heartbeats || []).map(worker => [
+                    {
+                        ucs: 'תהליך UCS', jira: 'תהליך Jira',
+                        panel_sync: 'תהליך סנכרון פאנלים', inventory: 'תהליך אצוות מלאי',
+                    }[worker.worker] || worker.worker,
+                    new Date(worker.last_seen_at * 1000).toISOString(),
+                ]),
+                ...Object.entries(report.queues || {}).map(([key, counts]) => [
+                    { automations: 'אוטומציות', panel_sync: 'סנכרון פאנלים', jira_creations: 'יצירת כרטיסי Jira', inventory_batches: 'אצוות מלאי' }[key] || key,
+                    Object.entries(counts).map(([status, count]) => `${status}: ${count}`).join(' · ') || 'אין פריטים',
+                ]),
+            ];
+            const list = document.createElement('dl');
+            for (const [label, value] of rows) {
+                const term = document.createElement('dt');
+                const description = document.createElement('dd');
+                term.textContent = label;
+                description.textContent = value;
+                list.append(term, description);
             }
-        })
-        .catch(error => {
-            console.error('Error fetching logs:', error);
-            alert('An error occurred while fetching logs. Please try again.');
-        });
-}
-
-function showTodayLogs() {
-    const severities = getSelectedSeverities();
-    const lineCount = getLineCount();
-    
-    fetch(`/api/logs/today?lineCount=${lineCount}`)
-        .then(response => response.json())
-        .then(data => {
-            if (data.logs) {
-                const filteredLogs = filterLogsBySeverity(data.logs, severities);
-                displayLogs({'today': filteredLogs});
-                
-                // Save the current state
-                saveCurrentState();
-            }
-        })
-        .catch(error => {
-            console.error('Error fetching today\'s logs:', error);
-            alert('Error fetching today\'s logs. Please try again.');
-        });
-}
-
-// Log Processing Functions
-function filterLogsBySeverity(logs, severities) {
-    return logs.filter(log => {
-        return severities.some(severity => log.includes(` - ${severity} - `));
-    });
-}
-
-function displayLogs(results, keyword = '', severities = null) {
-    const container = document.getElementById('logResults');
-    container.innerHTML = '';
-    
-    // Update charts with new data
-    const event = new CustomEvent('logsUpdated', { detail: results });
-    document.dispatchEvent(event);
-    
-    let totalLines = 0;
-    
-    for (const [date, logs] of Object.entries(results)) {
-        // Add date header
-        const dateHeader = document.createElement('div');
-        dateHeader.className = 'log-date';
-        dateHeader.textContent = date;
-        container.appendChild(dateHeader);
-        
-        // Filter and add logs
-        let filteredLogs = severities ? filterLogsBySeverity(logs, severities) : logs;
-        totalLines += filteredLogs.length;
-        
-        filteredLogs.forEach(log => {
-            const logLine = document.createElement('div');
-            logLine.className = 'log-line';
-            
-            // Add severity class
-            const severityMatch = log.match(/ - (ERROR|WARNING|INFO|DEBUG) - /);
-            if (severityMatch) {
-                logLine.classList.add(`severity-${severityMatch[1].toLowerCase()}`);
-            }
-            
-            if (keyword && log.toLowerCase().includes(keyword.toLowerCase())) {
-                const parts = log.split(new RegExp(`(${keyword})`, 'gi'));
-                logLine.innerHTML = parts.map(part => 
-                    part.toLowerCase() === keyword.toLowerCase() 
-                        ? `<span class="highlight">${part}</span>` 
-                        : part
-                ).join('');
-            } else {
-                logLine.textContent = log;
-            }
-            
-            container.appendChild(logLine);
-        });
-    }
-    
-    // Update log count in results header
-    const resultsTitle = document.querySelector('.results-title');
-    resultsTitle.textContent = `Log Results (${totalLines} lines)`;
-}
-
-// Utility Functions
-function copyLogs() {
-    const logs = document.getElementById('logResults').innerText;
-    navigator.clipboard.writeText(logs).then(() => {
-        alert('Logs copied to clipboard!');
-    });
-}
-
-function downloadLogs() {
-    const logs = document.getElementById('logResults').innerText;
-    const blob = new Blob([logs], { type: 'text/plain' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'logs.txt';
-    a.click();
-    window.URL.revokeObjectURL(url);
-}
-
-// Add these new functions to handle state preservation
-function saveCurrentState() {
-    const state = {
-        keyword: document.getElementById('keyword').value,
-        startDate: document.getElementById('startDate').value,
-        endDate: document.getElementById('endDate').value,
-        severities: getSelectedSeverities(),
-        lineCount: getLineCount()
-    };
-    sessionStorage.setItem('logViewerState', JSON.stringify(state));
-}
-
-function restoreState() {
-    const savedState = sessionStorage.getItem('logViewerState');
-    if (savedState) {
-        const state = JSON.parse(savedState);
-        document.getElementById('keyword').value = state.keyword || '';
-        document.getElementById('startDate').value = state.startDate || '';
-        document.getElementById('endDate').value = state.endDate || '';
-        if (state.lineCount) {
-            document.getElementById('lineCount').value = state.lineCount;
+            target.replaceChildren(list);
+        } catch (error) {
+            target.textContent = error.message;
+        } finally {
+            button.disabled = false;
         }
-        
-        // Restore severity checkboxes
-        const checkboxes = document.querySelectorAll('.severity-checkbox input');
-        checkboxes.forEach(cb => {
-            cb.checked = state.severities.includes(cb.value);
-        });
     }
-} 
+    panel.addEventListener('toggle', () => {
+        if (panel.open) refresh();
+    });
+    button.addEventListener('click', refresh);
+});

@@ -46,7 +46,8 @@ export function getMemoryDistribution(servers) {
     };
     
     servers.forEach(server => {
-        const memory = server.memory?.total || 0;
+        const memory = server.memory?.total;
+        if (!Number.isFinite(memory)) return;
         let range;
         
         if (memory <= 32) range = '0-32GB';
@@ -79,7 +80,8 @@ export function getPowerDistribution(servers) {
     };
 
     servers.forEach(server => {
-        const power = server.power?.avg || 0;
+        const power = server.power?.avg;
+        if (!Number.isFinite(power)) return;
         let range;
         
         if (power <= 200) range = '0-200W';
@@ -170,7 +172,8 @@ export function getStorageCapacityDistribution(servers) {
         if (server.storage && server.storage.disks) {
             Object.values(server.storage.disks).forEach(drives => {
                 drives.forEach(drive => {
-                    const capacityGB = drive.capacity_gb || 0;
+                    const capacityGB = drive.capacity_gb;
+                    if (!Number.isFinite(capacityGB)) return;
                     let range;
                     
                     if (capacityGB <= 500) range = '0-500GB';
@@ -205,7 +208,8 @@ export function getCoresDistribution(servers) {
     };
 
     servers.forEach(server => {
-        const totalCores = (server.processors?.count || 0) * (server.processors?.cores_per_cpu || 0);
+        const totalCores = server.processors?.total_cores;
+        if (!Number.isFinite(totalCores)) return;
         let range;
         
         if (totalCores <= 24) range = '0-24';
@@ -230,7 +234,7 @@ export function getCoresDistribution(servers) {
 
 export function getTemperatureDistribution(servers) {
     const tempRanges = {
-        '20-25': 0,
+        '≤25': 0,
         '26-30': 0,
         '31-35': 0,
         '36+': 0
@@ -238,10 +242,10 @@ export function getTemperatureDistribution(servers) {
 
     servers.forEach(server => {
         const avgTemp = server.temperature?.avg;
-        if (!avgTemp) return;
+        if (!Number.isFinite(avgTemp)) return;
         
         let range;
-        if (avgTemp <= 25) range = '20-25';
+        if (avgTemp <= 25) range = '≤25';
         else if (avgTemp <= 30) range = '26-30';
         else if (avgTemp <= 35) range = '31-35';
         else range = '36+';
@@ -325,7 +329,7 @@ export function getNetworkSpeedsDistribution(servers) {
 
 export function getTemperatureByServer(servers) {
     const filteredServers = servers
-        .filter(server => server.temperature?.avg)
+        .filter(server => Number.isFinite(server.temperature?.avg))
         .sort((a, b) => (b.temperature.avg || 0) - (a.temperature.avg || 0));
 
     const labels = filteredServers.map(s => s.hostname || s.mgmt_ip);
@@ -413,7 +417,7 @@ export function getNetworkAnalysis(servers) {
 
 export function getPowerByServer(servers) {
     const filteredServers = servers
-        .filter(server => server.power?.avg)
+        .filter(server => Number.isFinite(server.power?.avg))
         .sort((a, b) => (b.power.avg || 0) - (a.power.avg || 0));
 
     const labels = filteredServers.map(s => s.hostname || s.mgmt_ip);

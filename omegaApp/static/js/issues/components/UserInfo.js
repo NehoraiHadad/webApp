@@ -1,9 +1,9 @@
+import { appUrl, fetchJson } from '../../core/http.js';
+
 export async function renderUserInfo(root) {
     if (!root) return;
     try {
-        const response = await fetch('/issues/user/info');
-        if (!response.ok) return;
-        const {user, projects, groups} = await response.json();
+        const {user, projects, groups} = await fetchJson(appUrl('issues/user/info'));
         root.replaceChildren();
         for (const value of [user.displayName, user.emailAddress,
                 ...projects.map(p => p.name), ...groups.map(g => g.name)]) {

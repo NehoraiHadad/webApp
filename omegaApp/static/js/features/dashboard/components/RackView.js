@@ -1,3 +1,5 @@
+import { summarize, displayMetric } from '../utils/Measurements.js';
+import { escapeHtml } from '../utils/DomUtils.js';
 export default class RackView {
     constructor(container) {
         this.container = container;
@@ -107,7 +109,7 @@ export default class RackView {
 
     createUniqueRackId(location) {
         // Create a unique identifier combining room, row, and rack
-        return `${location.room || 'Unknown'}_${location.row || 'Unknown'}_${location.rack || 'Unknown'}`;
+        return JSON.stringify([location.data_center, location.room, location.row, location.rack]);
     }
 
     renderRack(rackId, rackData) {
@@ -153,12 +155,12 @@ export default class RackView {
         });
 
         return `
-            <div class="rack-cabinet" data-rack-id="${rackId}">
+            <div class="rack-cabinet" data-rack-id="${escapeHtml(rackId)}">
                 <div class="rack-header">
-                    <h3>ארון ${location.rack}</h3>
+                    <h3>ארון ${escapeHtml(location.rack)}</h3>
                     <div class="rack-location">
-                        <span class="room">חדר: ${location.room}</span>
-                        <span class="row">שורה: ${location.row}</span>
+                        <span class="room">חדר: ${escapeHtml(location.room)}</span>
+                        <span class="row">שורה: ${escapeHtml(location.row)}</span>
                     </div>
                     <div class="rack-stats">
                         <span class="power-stat">צריכת חשמל: ${this.calculateTotalPower(servers)}W</span>
@@ -190,58 +192,58 @@ export default class RackView {
             
             return `
                 <div class="rack-unit server ${statusClass}" 
-                     data-server-id="${server.id}"
+                     data-server-id="${escapeHtml(server.mgmt_ip)}"
                      data-unit="${this.UNITS_PER_RACK - index}">
                     <div class="server-split-view">
                         <div class="server-side temperature ${tempClass}">
-                            <span class="metric-value">${server.temperature?.avg || 'N/A'}°C</span>
+                            <span class="metric-value">${escapeHtml(server.temperature?.avg ?? 'N/A')}°C</span>
                         </div>
-                        <div class="server-model">${server.Model ? this.formatModelName(server.Model) : ''}</div>
+                        <div class="server-model">${escapeHtml(server.Model ? this.formatModelName(server.Model) : '')}</div>
                         <div class="server-side power ${powerClass}">
-                            <span class="metric-value">${server.power?.avg || 'N/A'}W</span>
+                            <span class="metric-value">${escapeHtml(server.power?.avg ?? 'N/A')}W</span>
                         </div>
                     </div>
                     <div class="server-tooltip">
                         <div class="tooltip-header">
-                            <span class="server-name">${server.hostname || server.HostName}</span>
-                            <span class="server-unit-number">U${server.location?.u}</span>
+                            <span class="server-name">${escapeHtml(server.hostname || server.HostName)}</span>
+                            <span class="server-unit-number">U${escapeHtml(server.location?.u)}</span>
                         </div>
                         <div class="tooltip-content">
                             <div class="tooltip-section">
                                 <div class="section-title">מפרט</div>
                                 <div class="spec-item">
                                     <span class="spec-label">דגם:</span>
-                                    <span class="spec-value">${server.Model || 'N/A'}</span>
+                                    <span class="spec-value">${escapeHtml(server.Model ?? 'N/A')}</span>
                                 </div>
                                 <div class="spec-item">
                                     <span class="spec-label">מעבדים:</span>
-                                    <span class="spec-value">${server.Processors?.CPUCount || 'N/A'} x ${server.Processors?.CorePerCPU || 'N/A'} Cores</span>
+                                    <span class="spec-value">${escapeHtml(server.Processors?.CPUCount ?? 'N/A')} x ${escapeHtml(server.Processors?.CorePerCPU ?? 'N/A')} Cores</span>
                                 </div>
                                 <div class="spec-item">
                                     <span class="spec-label">זיכרון:</span>
-                                    <span class="spec-value">${server.TotalSystemMemoryGiB || 'N/A'} GB</span>
+                                    <span class="spec-value">${escapeHtml(server.TotalSystemMemoryGiB ?? 'N/A')} GB</span>
                                 </div>
                             </div>
                             <div class="tooltip-section">
                                 <div class="section-title">ניטור</div>
                                 <div class="metric-item">
                                     <span class="metric-label">צריכת חשמל:</span>
-                                    <span class="metric-value">${this.formatPowerMetrics(server.power)}</span>
+                                    <span class="metric-value">${escapeHtml(this.formatPowerMetrics(server.power))}</span>
                                 </div>
                                 <div class="metric-item">
                                     <span class="metric-label">טמפרטורה:</span>
-                                    <span class="metric-value">${this.formatTempMetrics(server.temperature)}</span>
+                                    <span class="metric-value">${escapeHtml(this.formatTempMetrics(server.temperature))}</span>
                                 </div>
                             </div>
                             <div class="tooltip-section">
                                 <div class="section-title">רשת</div>
                                 <div class="network-item">
                                     <span class="network-label">רשת:</span>
-                                    <span class="network-value">${server.Network || 'N/A'}</span>
+                                    <span class="network-value">${escapeHtml(server.Network ?? 'N/A')}</span>
                                 </div>
                                 <div class="network-item">
                                     <span class="network-label">ILO:</span>
-                                    <span class="network-value">${server.ILO_IP || 'N/A'}</span>
+                                    <span class="network-value">${escapeHtml(server.ILO_IP ?? 'N/A')}</span>
                                 </div>
                             </div>
                         </div>
@@ -280,21 +282,23 @@ export default class RackView {
         const networkStatus = this.getNetworkStatus(server);
 
         return `
-            <div class="status-indicator power ${powerStatus}" title="צריכת חשמל: ${server.power?.avg || 'N/A'}W"></div>
-            <div class="status-indicator temp ${tempStatus}" title="טמפרטורה: ${server.temperature?.avg || 'N/A'}°C"></div>
+            <div class="status-indicator power ${powerStatus}" title="צריכת חשמל: ${escapeHtml(server.power?.avg ?? 'N/A')}W"></div>
+            <div class="status-indicator temp ${tempStatus}" title="טמפרטורה: ${escapeHtml(server.temperature?.avg ?? 'N/A')}°C"></div>
             <div class="status-indicator network ${networkStatus}" title="סטטוס רשת"></div>
         `;
     }
 
     getPowerStatus(server) {
-        const power = server.power?.avg || 0;
+        const power = server.power?.avg;
+        if (!Number.isFinite(power)) return 'unknown';
         if (power === 0) return 'critical';
-        if (power > (server.power?.max || 0) * 0.9) return 'warning';
+        if (Number.isFinite(server.power?.max) && power > server.power.max * 0.9) return 'warning';
         return 'normal';
     }
 
     getTemperatureStatus(server) {
-        const temp = server.temperature?.avg || 0;
+        const temp = server.temperature?.avg;
+        if (!Number.isFinite(temp)) return 'unknown';
         if (temp >= 75) return 'critical';
         if (temp >= 60) return 'warning';
         return 'normal';
@@ -305,14 +309,16 @@ export default class RackView {
     }
 
     getStatusClass(server) {
-        if (!server.power?.avg || server.power.avg === 0) return 'status-offline';
+        if (!Number.isFinite(server.power?.avg)) return 'unknown';
+        if (server.power.avg === 0) return 'status-offline';
         if (this.getTemperatureStatus(server) === 'critical' || 
             this.getPowerStatus(server) === 'critical') return 'status-warning';
         return 'status-online';
     }
 
     getTemperatureClass(server) {
-        const temp = server.temperature?.avg || 0;
+        const temp = server.temperature?.avg;
+        if (!Number.isFinite(temp)) return 'unknown';
         if (temp >= 75) return 'temp-critical';
         if (temp >= 60) return 'temp-high';
         if (temp >= 45) return 'temp-medium';
@@ -321,8 +327,10 @@ export default class RackView {
     }
 
     getPowerClass(server) {
-        const power = server.power?.avg || 0;
-        const maxPower = server.power?.max || power;
+        const power = server.power?.avg;
+        if (!Number.isFinite(power)) return 'unknown';
+        const maxPower = server.power?.max;
+        if (!(maxPower > 0)) return 'unknown';
         const percentage = (power / maxPower) * 100;
         
         if (percentage >= 90) return 'power-critical';
@@ -333,11 +341,11 @@ export default class RackView {
     }
 
     calculateTotalPower(servers) {
-        return servers.reduce((total, server) => total + (server.power?.avg || 0), 0).toFixed(0);
+        return displayMetric(summarize(servers.map(s => s.power?.avg)).total, 'W');
     }
 
     calculateAverageTemp(servers) {
-        const temps = servers.filter(s => s.temperature?.avg).map(s => s.temperature.avg);
+        const temps = servers.filter(s => Number.isFinite(s.temperature?.avg)).map(s => s.temperature.avg);
         if (temps.length === 0) return 'N/A';
         const avg = temps.reduce((sum, temp) => sum + temp, 0) / temps.length;
         return avg.toFixed(1);
@@ -423,22 +431,22 @@ export default class RackView {
         const locationDetails = `
             <div class="metric">
                 <span class="metric-label">מרכז נתונים:</span>
-                <span class="metric-value">${location.data_center || 'N/A'}</span>
+                <span class="metric-value">${escapeHtml(location.data_center ?? 'N/A')}</span>
             </div>
             <div class="metric">
                 <span class="metric-label">חדר:</span>
-                <span class="metric-value">${location.room || 'N/A'}</span>
+                <span class="metric-value">${escapeHtml(location.room ?? 'N/A')}</span>
             </div>
             <div class="metric">
                 <span class="metric-label">שורה:</span>
-                <span class="metric-value">${location.row || 'N/A'}</span>
+                <span class="metric-value">${escapeHtml(location.row ?? 'N/A')}</span>
             </div>
         `;
         
         return `
             <div class="detailed-rack-view">
                 <div class="rack-summary">
-                    <h3>סיכום ארון ${location.rack}</h3>
+                    <h3>סיכום ארון ${escapeHtml(location.rack)}</h3>
                     <div class="rack-metrics">
                         ${locationDetails}
                         <div class="metric">
@@ -447,7 +455,7 @@ export default class RackView {
                         </div>
                         <div class="metric">
                             <span class="metric-label">סה"כ צריכת חשמל:</span>
-                            <span class="metric-value">${totalPower}W</span>
+                            <span class="metric-value">${totalPower}</span>
                         </div>
                         <div class="metric">
                             <span class="metric-label">טמפרטורה ממוצעת:</span>
@@ -467,7 +475,7 @@ export default class RackView {
         serverUnits.forEach(unit => {
             unit.addEventListener('click', () => {
                 const serverId = unit.dataset.serverId;
-                const server = this.servers.find(s => s.id === serverId);
+                const server = this.servers.find(s => s.mgmt_ip === serverId);
                 if (server) {
                     this.onServerSelect?.(server);
                 }
@@ -512,16 +520,8 @@ export default class RackView {
                 // Don't open modal if clicking on a server
                 if (!e.target.closest('.rack-unit')) {
                     const rackId = rack.dataset.rackId;
-                    const [room, row, rackNum] = rackId.split('_');
-                    
-                    // Filter servers that belong to this specific rack location
-                    const serversInRack = this.servers.filter(server => 
-                        server.location &&
-                        server.location.room === room &&
-                        server.location.row === row &&
-                        server.location.rack === rackNum
-                    );
-                    
+                    const serversInRack = this.servers.filter(server =>
+                        server.location && this.createUniqueRackId(server.location) === rackId);
                     if (serversInRack.length > 0) {
                         this.openModal(rackId, serversInRack);
                     }
@@ -529,4 +529,4 @@ export default class RackView {
             });
         });
     }
-} 
+}

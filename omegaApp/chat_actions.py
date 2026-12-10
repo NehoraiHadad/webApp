@@ -1,0 +1,290 @@
+"""Actions the assistant can propose. The same entries describe and execute them."""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from inspect import isawaitable
+from threading import BoundedSemaphore
+
+from flask import current_app, g
+
+from .modules.automation_catalog import get_firmware_versions, search_server
+from .modules.dcim_client import AmbiguousAsset, DCIMClient
+from .security import allowed
+
+
+def obj(properties, required=()):
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(required),
+        "additionalProperties": False,
+    }
+
+
+TEXT = {"type": "string", "minLength": 1, "maxLength": 256}
+BOOLEAN = {"type": "boolean"}
+
+
+def validate(schema, value):
+    kind = schema["type"]
+    if kind == "object":
+        fields = schema["properties"]
+        if (
+            not isinstance(value, dict)
+            or not set(schema["required"]) <= value.keys() <= fields.keys()
+        ):
+            raise ValueError("Invalid action fields")
+        for key, item in value.items():
+            validate(fields[key], item)
+    elif kind == "boolean":
+        if type(value) is not bool:
+            raise ValueError("Expected a boolean")
+    elif (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > schema.get("maxLength", 256)
+    ):
+        raise ValueError("Invalid text field")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ValueError("Unexpected action parameter")
+
+
+def search_asset(query, search_type="server", include_details=True):
+    try:
+        asset = DCIMClient().search_asset(
+            {"q": query, "type": search_type}, include_details
+        )
+    except AmbiguousAsset as error:
+        labels = [
+            f"{str(item['id'])[:128]} · {str(item['name'])[:128]}"
+            if item.get("name")
+            else str(item["id"])[:128]
+            for item in error.candidates
+        ]
+        return {
+            "status": "ambiguous",
+            "response": "יש לדייק את החיפוש לפי הנכס המבוקש. תוצאות אפשריות\n"
+            + "\n".join(labels),
+        }
+    if not asset:
+        return {"status": "not_found", "response": "לא נמצא נכס מתאים"}
+    return {
+        "status": "success",
+        "response": f"נמצא הנכס {asset.get('name') or asset.get('id', query)}",
+        "data": asset,
+    }
+
+
+def lookup_server(search_type, search_term):
+    return search_server(search_type, search_term)
+
+
+def draft_result(draft):
+    return {
+        "status": "success",
+        "data": {
+            "instance_id": draft["instance_id"],
+            "server_name": draft["server_name"],
+        },
+        "response": f"נשמרה טיוטת שדרוג עבור {draft['server_name']}. אפשר לבדוק ולאשר אותה במסך האוטומציות.",
+    }
+
+
+def draft(automation_type, params):
+    result = current_app.automationManager.prepare_automation(
+        automation_type, params, instance_id=g.get("chat_draft_id")
+    )
+    return draft_result(result)
+
+
+@dataclass(frozen=True)
+class Action:
+    endpoint: str
+    intent: str
+    capability: str
+    description: str
+    schema: dict
+    handler: Callable[..., dict | Awaitable[dict]]
+    result_fields: tuple[str, ...]
+    read: bool = True
+
+    def describe(self):
+        return {
+            "endpoint": self.endpoint,
+            "description": self.description,
+            "parameters": self.schema,
+        }
+
+
+ASSET_FIELDS = ("id", "name", "serialNumber", "modelName")
+ACTIONS = {
+    action.endpoint: action
+    for action in (
+        Action(
+            "/api/dcim/assets/search",
+            "find_server",
+            "dcim.search",
+            "Find an IT Advisor asset.",
+            obj(
+                {"query": TEXT, "search_type": TEXT, "include_details": BOOLEAN},
+                ["query"],
+            ),
+            search_asset,
+            ASSET_FIELDS,
+        ),
+        Action(
+            "/api/dcim/servers/search",
+            "find_server",
+            "dcim.search",
+            "Find an IT Advisor server.",
+            obj({"query": TEXT}, ["query"]),
+            search_asset,
+            ASSET_FIELDS,
+        ),
+        Action(
+            "/api/automations/search_server",
+            "upgrade_server",
+            "automation.read",
+            "Look up a UCS server.",
+            obj(
+                {
+                    "search_type": {
+                        **TEXT,
+                        "enum": ["name", "serial", "serial_number", "id", "location"],
+                    },
+                    "search_term": TEXT,
+                },
+                ["search_type", "search_term"],
+            ),
+            lookup_server,
+            ("name", "serial", "version"),
+        ),
+        Action(
+            "/api/automations/pull-fw-list-package",
+            "upgrade_server",
+            "automation.read",
+            "List UCS firmware packages.",
+            obj({}),
+            get_firmware_versions,
+            ("name", "blade_bundle_version", "rack_bundle_version"),
+        ),
+        Action(
+            "/api/automations/prepare-automation",
+            "upgrade_server",
+            "automation.prepare",
+            "Create a draft for operator review. A separate manual approval is required to run it.",
+            obj(
+                {
+                    "automation_type": {**TEXT, "enum": ["server_upgrade"]},
+                    "params": obj(
+                        {
+                            "server_name": TEXT,
+                            "serial_number": TEXT,
+                            "data": TEXT,
+                            "intermediate_version": TEXT,
+                        },
+                        ["server_name", "serial_number", "data"],
+                    ),
+                },
+                ["automation_type", "params"],
+            ),
+            draft,
+            ("instance_id", "server_name"),
+            read=False,
+        ),
+    )
+}
+
+
+def available(intent):
+    return [
+        entry
+        for entry in ACTIONS.values()
+        if entry.intent == intent and allowed(entry.capability)
+    ]
+
+
+# Legacy UCS SDK and requests calls are synchronous. Give them bounded worker
+# slots so cancelling a chat deadline does not block Flask's event loop teardown.
+_read_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="chat-read")
+_read_slots = BoundedSemaphore(4)
+
+
+async def read_result(action, parameters):
+    if not _read_slots.acquire(blocking=False):
+        return {"status": "busy", "response": "שירות החיפוש עמוס. אפשר לנסות שוב."}
+    app = current_app._get_current_object()
+
+    def run():
+        with app.app_context():
+            value = action.handler(**parameters)
+            return asyncio.run(value) if isawaitable(value) else value
+
+    try:
+        future = _read_pool.submit(run)
+    except RuntimeError:
+        _read_slots.release()
+        raise
+    future.add_done_callback(lambda _: _read_slots.release())
+    return await asyncio.wrap_future(future)
+
+
+async def execute(endpoint, parameters, intent):
+    action = ACTIONS.get(endpoint)
+    if action is None or action.intent != intent or not allowed(action.capability):
+        return {"status": "error", "response": "הפעולה אינה זמינה לשיחה זו"}
+    try:
+        validate(action.schema, parameters)
+    except ValueError:
+        return {
+            "status": "invalid",
+            "response": "חסרים פרטים לפעולה או שאחד הערכים אינו תקין",
+        }
+    g.chat_action_capability = action.capability
+    result = (
+        await read_result(action, parameters)
+        if action.read
+        else action.handler(**parameters)
+    )
+    if not isinstance(result, dict) or not isinstance(result.get("status"), str):
+        raise TypeError("Invalid action result")
+    status = result["status"]
+    message = result.get("response") or result.get("message")
+    data = result.get("data")
+    details = {}
+    if status == "success":
+
+        def select(row):
+            return {
+                name: row[name][:256] if isinstance(row[name], str) else row[name]
+                for name in action.result_fields
+                if isinstance(row.get(name), (str, int, float, bool))
+            }
+
+        if isinstance(data, list):
+            details["data"] = [
+                select(row) for row in data[:50] if isinstance(row, dict)
+            ]
+        elif isinstance(data, dict):
+            details["data"] = select(data)
+        if not message:
+            matches = details.get("data", [])
+            rows = [matches] if isinstance(matches, dict) else matches
+            labels = [
+                " · ".join(
+                    str(row[key])
+                    for key in ("name", "serial", "version")
+                    if row.get(key)
+                )
+                for row in rows
+            ]
+            message = "\n".join(filter(None, labels))
+    return {
+        "status": status,
+        "response": message[:2000]
+        if isinstance(message, str)
+        else ("הפעולה הושלמה" if status == "success" else "הפעולה לא הושלמה"),
+        **details,
+    }

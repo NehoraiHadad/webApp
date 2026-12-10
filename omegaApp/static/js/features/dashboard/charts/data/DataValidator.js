@@ -177,7 +177,7 @@ export class DataValidator {
 
     static validateTemperatureData(servers) {
         const validServers = servers.filter(server => 
-            server?.temperature?.avg !== undefined);
+            ['min', 'avg', 'max'].some(key => Number.isFinite(server.temperature?.[key])));
 
         if (validServers.length === 0) {
             return { 
@@ -193,7 +193,7 @@ export class DataValidator {
         console.log('Validating power data for servers:', servers);
         
         const validServers = servers.filter(server => {
-            const isValid = server?.power?.avg !== undefined;
+            const isValid = Number.isFinite(server?.power?.avg);
             if (!isValid) {
                 console.log('Invalid power data for server:', server);
             }
@@ -214,7 +214,7 @@ export class DataValidator {
 
     static validateMemoryData(servers) {
         const validServers = servers.filter(server => 
-            server?.memory?.total !== undefined);
+            Number.isFinite(server?.memory?.total));
 
         if (validServers.length === 0) {
             return { 
@@ -274,8 +274,8 @@ export class DataValidator {
 
     static validateCPUData(servers) {
         const validServers = servers.filter(server => 
-            server.processors?.count !== undefined && 
-            server.processors?.cores_per_cpu !== undefined);
+            Number.isFinite(server.processors?.count) &&
+            Number.isFinite(server.processors?.cores_per_cpu));
 
         if (validServers.length === 0) {
             return { 
@@ -305,7 +305,7 @@ export class DataValidator {
 
     static validateCarbonData(servers) { // TODO: delete this func?
         const validServers = servers.filter(server => 
-            server.power?.carbon_emissions !== undefined);
+            Number.isFinite(server.power?.carbon_emissions));
 
         if (validServers.length === 0) {
             return { 
@@ -319,7 +319,7 @@ export class DataValidator {
 
     static validateEfficiencyData(servers) { // TODO: delete this func?
         const validServers = servers.filter(server => 
-            server.power?.efficiency !== undefined);
+            Number.isFinite(server.power?.efficiency));
 
         if (validServers.length === 0) {
             return { 
@@ -374,7 +374,7 @@ export class DataValidator {
         const invalidServers = validation.data.filter(server => {
             if (server.storage.disks) {
                 const invalidDisks = Object.values(server.storage.disks).some(drives => 
-                    drives.some(drive => !drive.model || !drive.capacity_gb)
+                    drives.some(drive => !drive.model || !Number.isFinite(drive.capacity_gb))
                 );
                 if (invalidDisks) return true;
             }
@@ -411,14 +411,14 @@ export class DataValidator {
 
             Object.values(server.storage.disks).forEach(drives => {
                 drives.forEach(drive => {
-                    if (drive.capacity_gb) {
+                    if (Number.isFinite(drive.capacity_gb)) {
                         totalCapacity += drive.capacity_gb;
                         hasValidDrives = true;
                     }
                 });
             });
 
-            return hasValidDrives && totalCapacity > 0;
+            return hasValidDrives && totalCapacity >= 0;
         });
 
         if (!hasValidCapacity) {
@@ -494,7 +494,7 @@ export class DataValidator {
         console.log('Validating power by server data');
         
         const validServers = servers.filter(server => {
-            const isValid = server?.power?.avg !== undefined;
+            const isValid = Number.isFinite(server?.power?.avg);
             if (!isValid) {
                 console.log('Invalid power data for server:', server);
             }
@@ -517,7 +517,7 @@ export class DataValidator {
         console.log('Validating detailed power distribution data');
         
         const validServers = servers.filter(server => {
-            const isValid = server?.power?.avg !== undefined;
+            const isValid = Number.isFinite(server?.power?.avg);
             if (!isValid) {
                 console.log('Invalid power data for server:', server);
             }

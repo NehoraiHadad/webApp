@@ -17,18 +17,23 @@ class LLMClient:
             "/chat/completions" if base.endswith("/v1") else "/v1/chat/completions"
         )
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=45)
-        ) as session:
-            async with session.post(
+        async with (
+            aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(
+                    total=current_app.config.get("CHAT_TIMEOUT_SECONDS", 45)
+                )
+            ) as session,
+            session.post(
                 url,
                 headers=headers,
                 json={
                     "model": self.model_name,
                     "messages": messages,
                     "temperature": temperature,
+                    "max_tokens": current_app.config.get("MODEL_MAX_TOKENS", 1024),
                 },
-            ) as response:
-                response.raise_for_status()
-                data = await response.json()
+            ) as response,
+        ):
+            response.raise_for_status()
+            data = await response.json()
         return data["choices"][0]["message"]["content"].strip()

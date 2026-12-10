@@ -150,3 +150,102 @@ def test_last_page_cannot_hide_earlier_reported_total(app, spec):
     install_ita(app, [(200, {"items": [{"id": "a"}], "total": 2}), (200, [])], spec)
     with app.app_context(), pytest.raises(ValueError, match="reported total"):
         list(DCIMClient().iter_assets("server"))
+
+
+def test_confirmed_inventory_is_scoped_nonempty_and_preserves_operational_status(
+    app, client
+):
+    app.config.update(
+        DCIM_INVENTORY_SCOPE="lab",
+        DCIM_CONFIRMED_FULL_SCOPE=True,
+        DCIM_PANEL_CAPACITY_PROPERTY="ports",
+    )
+
+    def import_inventory(ids, total=True):
+        rows = [
+            {
+                "id": i,
+                "type": "patch-panel",
+                "name": "RJ " + i,
+                "location": "/X/row/A/U01/" + i,
+            }
+            for i in ids
+        ]
+        detail = {
+            "customProperties": {"status": {"value": "True"}, "ports": {"value": 24}},
+            "rackMounted": {"unitHeight": 1},
+        }
+        install_ita(
+            app,
+            [
+                (200, {"items": rows, "total": len(rows)} if total else rows),
+                *((200, detail) for _ in ids),
+            ],
+        )
+        return client.post("/panels/admin/pullallpanels")
+
+    assert import_inventory(["a", "b"]).json["reconciled"]
+    with app.app_context(), get_db() as db:
+        db.execute(
+            "INSERT INTO panels(dcim_id,status,inventory_scope) VALUES ('outside','True','another site')"
+        )
+    assert not import_inventory([]).json["reconciled"]
+    assert not import_inventory(["a"], total=False).json["reconciled"]
+    with app.app_context():
+        assert (
+            get_db().execute("SELECT sum(inventory_missing) FROM panels").fetchone()[0]
+            == 0
+        )
+    assert import_inventory(["a"]).json["reconciled"]
+    with app.app_context():
+        db = get_db()
+        assert db.execute(
+            "SELECT room,rack,u,capacity,size FROM panels WHERE dcim_id='a'"
+        ).fetchone()[:4] == ("X", "A", "U01", 24)
+        assert db.execute(
+            "SELECT inventory_missing,status FROM panels WHERE dcim_id='b'"
+        ).fetchone()[:] == (1, "True")
+        assert (
+            db.execute(
+                "SELECT inventory_missing FROM panels WHERE dcim_id='outside'"
+            ).fetchone()[0]
+            == 0
+        )
+    assert client.get("/panels/pull-status").json["snapshot"]["coverage"] == "confirmed"
+
+
+def test_invalid_contract_disables_transport_without_disabling_the_app(tmp_path):
+    bad = tmp_path / "spec.json"
+    bad.write_text('{"paths":{}}')
+    service = DCIMTransport({"DCIM_OPENAPI_FILE": bad})
+    assert service.contract_error
+    with pytest.raises(ValueError, match="OpenAPI"):
+        service.headers()
+
+
+def test_disabled_raw_update_precedes_external_auth(app, client):
+    app.config["DCIM_WRITE_ENABLED"] = False
+    api = install_ita(app, [])
+    assert client.patch("/api/dcim/assets/p", json={"name": "new"}).status_code == 503
+    assert not api.requests
+
+
+def test_api_declines_unmanaged_writes_and_ambiguous_matches(app, client):
+    adapter = install_ita(
+        app, [(200, [{"id": "a", "name": "demo"}, {"id": "b", "name": "demo"}])]
+    )
+    invalid = [
+        {"status": True},
+        [{"op": "remove", "path": "/name"}],
+        [{"op": "replace", "path": "/location", "value": "x"}],
+    ]
+    for body in invalid:
+        assert client.patch("/api/dcim/assets/s", json=body).status_code == 400
+    assert not adapter.requests
+    response = client.post("/api/dcim/assets/search", json={"query": "demo"})
+    assert response.status_code == 409
+    assert response.json["candidates"] == [
+        {"id": "a", "name": "demo"},
+        {"id": "b", "name": "demo"},
+    ]
+    assert len(adapter.requests) == 2

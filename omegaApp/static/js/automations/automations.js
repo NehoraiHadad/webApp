@@ -70,7 +70,7 @@ class AutomationManager {
             document.getElementById('firmware_version')?.addEventListener('change', () => {
                 const serverData = {
                     version: document.getElementById('existing_version').textContent,
-                    usr_lbl: "server " + document.getElementById('name').textContent
+                    serial: document.getElementById('serial').textContent
                 };
                 this.ui.updateSelectedVersion(serverData);
             });
@@ -86,7 +86,7 @@ class AutomationManager {
                         newAutomation.update(automation);
                         newAutomation.display = true;
                         this.automations.set(newAutomation.id, newAutomation);
-                        showNotification('האוטומציה נכנסה לתור', 'success');
+                        this.showJob(newAutomation);
                     });
                 });
             }
@@ -140,6 +140,7 @@ class AutomationManager {
         } catch (error) {
             console.error('Error fetching automations:', error);
             showNotification('שגיאה בטעינת האוטומציות הפעילות', 'error');
+            throw error;
         } finally {
             if (loadingMessage) loadingMessage.style.display = 'none';
         }
@@ -149,39 +150,62 @@ class AutomationManager {
         const circle = new AutomationCircle(
             automation,
             (id) => this.hideAutomation(id),
-            (automation) => {
-                const { deleteBtn, stopBtn } = this.ui.showAutomationModal(automation);
-                this.ui.modalForm.querySelector('.start-approved')?.addEventListener('click', async () => {
-                    try {
-                        await this.serverService.initiateAutomation('server_upgrade', automation.id);
-                        this.ui.hideModal();
-                        showNotification('השדרוג אושר ונכנס לתור', 'success');
-                    } catch (error) { showNotification(error.message, 'error'); }
-                });
-                if (deleteBtn) {
-                    deleteBtn.addEventListener('click', () => {
-                        this.untrackAutomation(automation.id);
-                        this.ui.hideModal();
-                    });
-                }
-                if (stopBtn) {
-                    stopBtn.addEventListener('click', async () => {
-                        try {
-                            await this.serverService.stopAutomation(automation.id);
-                            showNotification('בקשת העצירה התקבלה', 'success');
-                            this.ui.hideModal();
-                        } catch (error) {
-                            console.error('Failed to stop automation:', error);
-                            showNotification('שגיאה בעצירת האוטומציה', 'error');
-                        }
-                    });
-                }
-            }
+            (automation) => this.showJob(automation)
         );
 
         this.circles.set(automation.id, circle);
         document.getElementById('automation-circles-container')
             .appendChild(circle.element);
+    }
+
+    showJob(job) {
+        this.ui.showAutomationModal(job);
+        const root = this.ui.modalForm;
+        const reviewedFingerprint = job.plan_fingerprint;
+        const pendingAck = {id: job.id, plan_fingerprint: reviewedFingerprint, attempt: job.attempt, wait_event: job.wait_event};
+        root.querySelectorAll('[data-action]').forEach(button => {
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                try {
+                    switch (button.dataset.action) {
+                        case 'preview':
+                            job.update(await this.serverService.preview(job.id));
+                            this.showJob(job);
+                            return;
+                        case 'start':
+                            await this.serverService.initiateAutomation('server_upgrade', job.id, reviewedFingerprint);
+                            break;
+                        case 'ack':
+                            await this.serverService.acknowledge(pendingAck);
+                            break;
+                        case 'stop':
+                            await this.serverService.stopAutomation(job.id);
+                            break;
+                        case 'untrack':
+                            await this.untrackAutomation(job.id);
+                            break;
+                        case 'events': {
+                            const events = await this.serverService.events(job.id);
+                            const history = document.createElement('ol');
+                            for (const event of events) {
+                                const line = document.createElement('li');
+                                line.textContent = [new Date(event.created_at * 1000).toLocaleString(), event.phase, event.message, event.actor].filter(Boolean).join(' · ');
+                                history.appendChild(line);
+                            }
+                            root.querySelector('ol')?.remove();
+                            root.appendChild(history);
+                            return;
+                        }
+                    }
+                    this.ui.hideModal();
+                    await this.fetchExistingAutomations();
+                } catch (error) {
+                    showNotification(error.message, 'error');
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        });
     }
 
     async handleAutomationUpdate(id, updateData) {

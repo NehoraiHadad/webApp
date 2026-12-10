@@ -39,13 +39,27 @@ async function run() {
                 if (m.type()==='error' && !m.text().includes('Failed to load resource')) errors.push(m.text());
             });
             await page.goto(origin + route, {waitUntil:'networkidle'});
-            assert.equal(await page.evaluate(()=>typeof Chart),'function');
+            if (route === '/panels/') await require('./test_panels_browser.cjs')(page);
+            if (route === '/duty-roster/') await require('./test_roster_browser.cjs')(page);
+            if (route === '/issues/') await require('./test_issues_browser.cjs')(page);
+            assert.equal(await page.evaluate(() => typeof Chart),
+                ['/panels/', '/dashboard', '/logs'].includes(route) ? 'function' : 'undefined');
             if (route==='/') {
                 await page.getByRole('button',{name:'פתיחת צ׳אט'}).click();
                 await page.locator('.chat-input').fill('שלום');
                 await page.locator('.send-button').click();
                 await page.getByText('תשובת בדיקה',{exact:true}).waitFor();
                 assert.equal(await page.locator('.user-message').count(),1);
+                await require('./test_chat_browser.cjs')(page);
+            }
+            if (route === '/logs') {
+                const form = page.locator('#log-search-form');
+                await form.locator('#keyword').fill('fixture [1]');
+                await form.getByRole('button', { name: 'חיפוש', exact: true }).click();
+                await page.getByText('לא נמצאו לוגים מתאימים').waitFor();
+                assert.equal(await page.locator('#searchForm').count(), 1);
+                await page.getByText('סטטוס תפעולי', { exact: true }).click();
+                await page.getByText('סכמת מסד', { exact: true }).waitFor();
             }
             if (route==='/automations/') {
                 await page.locator('button.card').first().focus();
@@ -53,6 +67,7 @@ async function run() {
                 await page.locator('#modal').waitFor({state:'visible'});
                 await page.keyboard.press('Escape');
                 await page.locator('#modal').waitFor({state:'hidden'});
+                await require('./test_automation_browser.cjs')(page);
             }
             assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(e=>e.name.endsWith('.glb'))),false);
             await page.close();

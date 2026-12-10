@@ -1,3 +1,4 @@
+import { escapeHtml } from '../features/dashboard/utils/DomUtils.js';
 export class PanelStatistics {
     constructor() {
         this.statsData = null;
@@ -115,8 +116,9 @@ export class PanelStatistics {
                 </div>
                 <div class="stat-card">
                     <div class="stat-title">פורטים</div>
-                    <div class="stat-main">${summary.ports.total}</div>
-                    <div class="stat-sub">פנויים: ${summary.ports.available} (${summary.ports.utilization}% בשימוש)</div>
+                    <div class="stat-main">${summary.ports.total ?? 'לא ידוע'}</div>
+                    <div class="stat-sub">פנויים: ${summary.ports.available ?? 'לא ידוע'} (${summary.ports.utilization === null ? 'לא ידוע' : summary.ports.utilization + '%'} בשימוש)</div>
+                    <div class="stat-sub">פאנלים שנמדדו: ${summary.ports.measuredPanels} מתוך ${summary.totalPanels}</div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-title">סוגי ממשק</div>
@@ -202,7 +204,7 @@ export class PanelStatistics {
                         <tbody>
                             ${sortedRooms.map(([room, data]) => `
                                 <tr>
-                                    <td>${room}</td>
+                                    <td>${escapeHtml(room)}</td>
                                     <td>
                                         <div class="detail-cell">
                                             <span class="main-value">${data.panelCount}</span>
@@ -211,14 +213,14 @@ export class PanelStatistics {
                                     </td>
                                     <td>
                                         <div class="detail-cell">
-                                            <span class="main-value">${data.totalPorts}</span>
-                                            <span class="sub-value">פנויים: ${data.availablePorts}</span>
+                                            <span class="main-value">${data.totalPorts ?? 'לא ידוע'}</span>
+                                            <span class="sub-value">פנויים: ${data.availablePorts ?? 'לא ידוע'}</span>
                                         </div>
                                     </td>
                                     <td>
                                         <div class="utilization-bar">
                                             <div class="utilization-fill" style="width: ${Math.min(data.portUtilization, 100)}%"></div>
-                                            <span class="utilization-text">${data.portUtilization}%</span>
+                                            <span class="utilization-text">${data.portUtilization === null ? 'לא ידוע' : data.portUtilization + '%'}</span>
                                         </div>
                                     </td>
                                     <td>${data.rackCount}</td>
@@ -238,7 +240,7 @@ export class PanelStatistics {
                                     <td>
                                         <div class="classification-list">
                                             ${data.classifications.map(c => 
-                                                `<span class="classification-tag ${c.toLowerCase()}">${c}</span>`
+                                                `<span class="classification-tag ${escapeHtml(c.toLowerCase())}">${escapeHtml(c)}</span>`
                                             ).join('')}
                                         </div>
                                     </td>
@@ -287,11 +289,11 @@ export class PanelStatistics {
                     <tbody>
                         ${Object.entries(typeStats).map(([type, data]) => `
                             <tr>
-                                <td>${type || 'לא מוגדר'}</td>
+                                <td>${escapeHtml(type || 'לא מוגדר')}</td>
                                 <td>${data.total}</td>
                                 <td>${data.active}</td>
                                 <td>${Object.entries(data.classifications)
-                                    .map(([cls, count]) => `${cls}: ${count}`)
+                                    .map(([cls, count]) => `${escapeHtml(cls)}: ${count}`)
                                     .join(', ') || 'אין'}</td>
                             </tr>
                         `).join('')}
@@ -342,7 +344,7 @@ export class PanelStatistics {
                     <tbody>
                         ${Object.entries(classStats).map(([classification, data]) => `
                             <tr>
-                                <td>${classification || 'לא מוגדר'}</td>
+                                <td>${escapeHtml(classification || 'לא מוגדר')}</td>
                                 <td>${data.count}</td>
                                 <td>${data.activeCount}</td>
                                 <td>${data.roomCount}</td>

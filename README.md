@@ -4,9 +4,17 @@
 
 ## שדרוג מהגרסה הקודמת
 
-**לפני מעבר ענף או משיכת העדכון בהתקנה קיימת**, עצרו את התהליכים הכותבים ושמרו עותק של תיקיות `instance/` ו־`omegaApp/data/servers/` מחוץ לעץ Git. בגרסה הקודמת חלק מקבצי הנתונים נכללו ב־Git ומעבר הענף עשוי להסיר אותם. שמרו גם את קובצי הלוואי של SQLite אם קיימים. בדקו את המיגרציה על העותק לפני השדרוג בפועל.
+**לפני מעבר ענף או משיכת העדכון בהתקנה קיימת**, עצרו את התהליכים הכותבים ושמרו עותק של תיקיות `instance/` ו־`omegaApp/data/servers/` מחוץ לעץ Git. בגרסה הקודמת חלק מקבצי הנתונים נכללו ב־Git ומעבר הענף עשוי להסיר אותם. בדקו את המיגרציה ואת השחזור על עותק לפני השדרוג בפועל. לגיבוי עקבי מהמסד הפעיל השתמשו בפקודת SQLite המובנית דרך האפליקציה.
 
-הגדירו את `OMEGA_INSTANCE` לנתיב מוחלט ומתמשך. מקמו בו את `omegaapp.sqlite` ואת קובצי JSON של המלאי תחת `servers/`. אפשר לקבוע נתיבים נפרדים באמצעות `OMEGA_DATABASE` ו־`SERVERS_DATA_DIR`. הפעילו `init-db` לאחר הגדרת הנתיבים. הפקודה יוצרת טבלאות חסרות ומשדרגת נתונים בעסקה. אם יש כפילויות במפתח ייחודי או רשומות ללא רשומת אב, העסקה מתבטלת. ברשומות עובדים ישנות ללא מספר עובד יופיע מזהה זמני בצורת `TEMP_<id>`.
+```bash
+flask --app omegaApp backup-db /path/to/backup-before-upgrade.sqlite
+flask --app omegaApp init-db
+flask --app omegaApp database-status
+```
+
+הגיבוי חייב להיכתב לנתיב חדש. שחזור מבוצע לאחר עצירת התהליכים הכותבים, על ידי הפניית המופע או `OMEGA_DATABASE` לעותק שנבדק. שמרו יחד גם את תצורת המופע ואת מלאי השרתים. קובץ הגיבוי מכיל מידע תפעולי.
+
+הגדירו את `OMEGA_INSTANCE` לנתיב מוחלט ומתמשך. מקמו בו את `omegaapp.sqlite` ואת קובצי JSON של המלאי תחת `servers/`. אפשר לקבוע נתיבים נפרדים באמצעות `OMEGA_DATABASE` ו־`SERVERS_DATA_DIR`. הפעילו `init-db` לאחר הגדרת הנתיבים. הפקודה מריצה מיגרציות ממוספרות בעסקה, וכל גרסה נרשמת ב־SQLite לאחר הצלחה. אם יש כפילויות במפתח ייחודי או רשומות ללא רשומת אב, העסקה מתבטלת. ברשומות עובדים ישנות ללא מספר עובד יופיע מזהה זמני בצורת `TEMP_<id>`.
 
 נתוני זמן הריצה ופרטי ההתחברות הוסרו מהגרסה החדשה. אם סיסמה שהופיעה בעבר בסימנייה עדיין בתוקף, החליפו אותה במערכת המקור. גישה לגרסאות ישנות של המאגר עדיין מאפשרת לקרוא קבצים שנכללו בהן.
 
@@ -15,15 +23,13 @@
 נדרשים Python 3.11 ומעלה ותיקייה ניתנת לכתיבה עבור SQLite, מפתחות ונעילות. הריצו משורש המאגר.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[test]'
+uv sync --locked --extra test
 export OMEGA_INSTANCE="$PWD/instance"
 mkdir -p "$OMEGA_INSTANCE"
-flask --app omegaApp init-db
+uv run --locked flask --app omegaApp init-db
 ```
 
-ב־Windows הפעילו את הסביבה באמצעות `.venv\Scripts\activate`. ניתן להפעיל את השרת לאחר הגדרת חשבון. ליצירת גיבוב סיסמה עם הזנה מוסתרת הריצו
+אפשר להריץ את הפקודות הבאות עם `uv run --locked` או מתוך סביבת `.venv` הפעילה. ניתן להפעיל את השרת לאחר הגדרת חשבון. ליצירת גיבוב סיסמה עם הזנה מוסתרת הריצו
 
 ```bash
 python -c "from getpass import getpass; from werkzeug.security import generate_password_hash; print(generate_password_hash(getpass()))"
@@ -39,6 +45,8 @@ ACCOUNTS = {
 
 אפשר לספק את אותה המפה כ־JSON במשתנה `OMEGA_ACCOUNTS`. הרשאת `reader` מאפשרת צפייה וחיפוש, `operator` מאפשרת גם שינויים ואישור עבודות, ו־`admin` מאפשרת גם קריאת לוגים. הכניסה נעשית באמצעות HTTP Basic או באמצעות `REMOTE_USER` שמציב רכיב הזדהות מהימן של WSGI. בפריסה משותפת יש להפעיל TLS. בהיעדר מפתח `SECRET_KEY` האפליקציה יוצרת מפתח מקומי בתיקיית המופע.
 
+אפשר לצמצם חשבון מפעיל באמצעות רשימת `capabilities` מפורשת. לדוגמה, `["roster.assign"]` מאפשרת שיבוץ תורנים לצד פעולות הקריאה. יתר הרשאות הכתיבה מוקצות לפי הפעולות שנדרשות, למשל `panels.reserve`, ‏`panels.sync`, ‏`jira.create` או `automation.execute`. חשבונות מנהל עם רשימה מפורשת צריכים לכלול `logs.read` ו־`ops.read` כדי לראות את תצוגות התפעול. הגדרת `OMEGA_PROXY_HOPS` מיועדת לפריסה שמקבלת בקשות דרך מספר קבוע של proxies מהימנים. `OMEGA_TRUSTED_HOSTS` מקבל מערך JSON של שמות המארחים שמותר לקבל בבקשה.
+
 ```bash
 flask --app omegaApp run
 ```
@@ -51,25 +59,44 @@ flask --app omegaApp run
 flask --app omegaApp automation-worker
 ```
 
-הכנת שדרוג יוצרת טיוטה. אישור במסך האוטומציות מכניס אותה לתור. אפשר לעבד לכל היותר עבודה אחת באמצעות `automation-worker --once`. אם worker נעצר באמצע שדרוג, בהפעלה הבאה הוא מסמן את העבודה `recovery_required`. בדקו ב־UCS את הגרסה, מצב השרת והשייכות לתבנית המקורית. לאחר יישוב המצב, תעדו את התוצאה באמצעות `flask --app omegaApp resolve-automation JOB_ID --note "verification details"`.
+הכנת שדרוג יוצרת טיוטה. פתחו את פרטי הטיוטה כדי לבנות תוכנית בקריאה בלבד, להשוות אותה מול Central ולאשר את טביעת התוכנית הנוכחית. ה־worker בודק מחדש את זהות השרת, הפרופיל ותנאי התחזוקה לפני כתיבה. אישור תחזוקה ואישור אתחול מטופלים לפי מדיניות הפרופיל. עבודה שנקטעה לאחר שינוי שתוצאתו אינה ידועה נשארת בבירור. לאחר בדיקת חומרה ותבנית מול Central, תעדו את הבירור באמצעות `flask --app omegaApp resolve-automation JOB_ID --note "verification details"`.
 
-שריון פורטים ועריכת פאנל נשמרים מקומית יחד עם הבקשה לסנכרון. כאשר DCIM אינו זמין הממשק מציג שהסנכרון ממתין. הריצו את הפקודה הבאה באופן מחזורי או אחרי שחיבור הרשת חזר. קוד יציאה שאינו אפס מציין שנותרו עדכונים ממתינים.
+הגדירו `UCS_COMPATIBILITY_RULES` כמערך JSON של התאמות מאושרות. לכל התאמה נדרשים `model`, ‏`domain_version`, ‏`source_version`, ‏`target_package`, ‏`maintenance_policy`, ‏`steps` כמערך של זוגות `package` ו־`version`, ‏`components` עם `relative_dn` ו־`target_version`, וכן `reviewed_on`, ‏`source` ו־`outage`. `allow_profile_detach` תקף רק כאשר המדיניות הארגונית מתירה את הפעולה. הערכים מגיעים מהמלאי וממדיניות מאושרת, בהתאם לדגם ולדומיין. `UCS_PLAN_TTL_SECONDS`, ‏`UCS_CONNECT_TIMEOUT` ו־`UCS_READ_TIMEOUT` מגדירים את תוקף התוכנית וזמני הקריאה.
+
+
+שריון פורטים ועריכת פאנל נשמרים מקומית יחד עם הבקשה לסנכרון. כאשר DCIM אינו זמין הממשק מציג שהסנכרון ממתין. הפעילו שירות סנכרון מתמשך עם `--watch` או הריצו את הפקודה ללא הדגל לעיבוד העבודה שמותר לנסות כעת. לאחר בירור של קונפליקט מול ITA אפשר לשחרר את העדכון לבדיקה נוספת עם `flask --app omegaApp sync-panel-ports --retry-panel PANEL_ID`.
 
 ```bash
-flask --app omegaApp sync-panel-ports
+flask --app omegaApp sync-panel-ports --watch --interval 30
 ```
 
 ## הגדרות אינטגרציה
 
 | שירות | הגדרות |
 | --- | --- |
-| UCS Central | `CENTRAL`, `CENTRAL_USER_NAME`, `CENTRAL_PASSWORD` |
+| UCS Central | `CENTRAL` כשם מארח, `CENTRAL_USER_NAME`, `CENTRAL_PASSWORD`, חבילת CA פנימית ב־`UCS_CA_BUNDLE` לפי צורך, ו־`UCS_COMPATIBILITY_RULES` |
 | DCIM | `DCIM_BASE_URL` ב־HTTPS, `DCIM_USER`, `DCIM_PASSWORD`. עבור רשות אישורים פנימית הגדירו את נתיב חבילת האישורים ב־`DCIM_CA` |
-| Jira | `JIRA_SERVER`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_DEFAULT_PROJECT` |
+| Jira | `JIRA_DEPLOYMENT` עם `cloud` או `data_center`, `JIRA_SERVER`, `JIRA_API_TOKEN`, `JIRA_DEFAULT_PROJECT` כמפתח פרויקט ו־`JIRA_EMAIL` עבור Cloud או מצב `legacy`. להגדיר מזהי פרויקט וסוג כרטיס ל־Platform, או `JIRA_SERVICE_DESK_ID` ו־`JIRA_REQUEST_TYPE_ID` ל־JSM. `JIRA_CA` מאפשר חבילת CA פנימית |
 | צ׳אט ובדיקת טקסט | `MODEL_URL` לכתובת בסיס תואמת OpenAI, `MODEL_NAME`, ולשירות שדורש הזדהות גם `MODEL_API_KEY` |
+| תורנויות | `ROSTER_TZ`, ‏`ROSTER_SHIFT_START` ו־`ROSTER_SHIFT_END` בזמן מקומי, ו־`ROSTER_CALENDAR_ID` רק אם נדרש מזהה לוח מוגדר מראש |
+| עלות חשמל | `POWER_PRICE_PER_KWH` ו־`POWER_OVERHEAD_FACTOR` |
 | תרגומי חדרים | `ROOM_NAMES` בצורת `room-a:חדר א,room-b:חדר ב` |
 
-אפשר לשמור תקלות מקומיות גם כאשר Jira אינו מוגדר. אם יצירת כרטיס נקטעה לאחר שליחת הבקשה, ניסיון חוזר מחפש ב־Jira את מזהה הפעולה לפני שיוך הכרטיס.
+כתיבה לשירותים חיצוניים מופעלת בנפרד באמצעות `UCS_WRITE_ENABLED`, ‏`DCIM_WRITE_ENABLED` ו־`JIRA_WRITE_ENABLED`. ברירת המחדל בפריסה היא קריאה בלבד. בדקו חיבור לפני הפעלת כתיבה בסביבה המיועדת.
+
+```bash
+flask --app omegaApp integration-check ucs
+flask --app omegaApp integration-check jira
+flask --app omegaApp integration-check dcim
+```
+
+פתיחת תקלה מקומית זמינה גם כש־Jira אינו מוגדר. כאשר תוצאת יצירת כרטיס אינה ידועה, חיפוש מזהה הפעולה משמש לבירור ולשיוך. עיבוד העבודה הממתינה זמין דרך `flask --app omegaApp issues jira-worker --watch --interval 15` או ללא `--watch` להפעלת מנה יחידה. הפקודה `flask --app omegaApp issues jira-check` בודקת בקריאה את השדות הנדרשים. במתאם המפורש הגדירו את `JIRA_CORRELATION_FIELD` לפי השדה הזמין, את `JIRA_REQUIRED_FIELDS` לפי metadata של Jira ואת `JIRA_QUERY_TIMEZONE` לפי אזור הזמן שבו חשבון השירות מפרש JQL. `JIRA_PRIORITY_OWNER=local` מאפשר לשמור עדיפות מקומית. ניתן לשייך Epic לפי המפה `JIRA_EPIC_MAP`.
+
+לדשבורד שמבצע אצוות גדולות אפשר להגדיר `INVENTORY_DEFERRED_BATCHES=true` ולהריץ שירות נוסף באמצעות `flask --app omegaApp inventory-worker`. הפעלה עם `--once` מטפלת במנה בריצה חד־פעמית.
+
+`/health/ready` מציג מוכנות של סכמת SQLite. מסך הלוגים מציג סטטוס תפעולי למנהלים עם `ops.read`. הלוגים נכתבים ב־UTC ל־stdout ולקובץ נפרד לכל תהליך. `OMEGA_LOG_FILE` קובע נתיב בסיס לקבצים. בפריסה מנוהלת כדאי לאסוף stdout במערכת הרישום הארגונית ולהגדיר את תקופת השמירה לארכיונים.
+
+ייצוא תורנויות משייך את האירוע ליום ולזהות הלוח. אם הוזנו ל־Outlook אירועי ICS מגרסה קודמת, בדקו את הייבוא המעודכן ביומן בדיקה לפני ייבוא חוזר ליומן פעיל.
 
 ## בנייה ובדיקות
 
@@ -78,9 +105,10 @@ flask --app omegaApp sync-panel-ports
 ```bash
 npm --prefix omegaApp ci
 npm --prefix omegaApp run build
-python -m pytest
+uv run --locked --extra test python -m pytest
 (cd omegaApp && npx playwright install chromium)
-npm --prefix omegaApp run test:browser
+uv run --locked --extra test npm --prefix omegaApp run test:browser
+node tests/dashboard.cjs
 ```
 
 בדיקות הדפדפן מפעילות שרת זמני על loopback עם מסד ייעודי. אפשר לבחור Chromium קיים באמצעות `CHROMIUM_BIN` ואת מפרש הבדיקות באמצעות `PYTHON`. תהליך ה־CI בודק את Python 3.11 ו־3.12, בנייה חוזרת של נכסי הדפדפן ובדיקת Chromium.
@@ -93,4 +121,4 @@ npm --prefix omegaApp run test:browser
 
 ברירת המחדל לחיפוש היא `GET /assets/search` עם `q`, ‏`type` ו־`returnItemLimit`, לפי דוגמת לקוח פומבית ל־API v8.1. להתאמה לחוזה של ההתקנה אפשר לייצא את מפרט ה־Swagger 2 או OpenAPI 3 כ־JSON ולהגדיר `DCIM_OPENAPI_FILE` לנתיב הקובץ המקומי. בעת ההפעלה האפליקציה קוראת ממנו את שם פרמטר המגבלה, המקסימום המוצהר והתמיכה ב־`offset`. מפרט חיפוש לא נתמך מחזיר שגיאת תצורה. [מימוש החיפוש לדוגמה](https://github.com/johnatanmayer1912/dcim2/blob/b1f92ff877c20c760994b91ff9a76f02ac55ce11/dcim_app.py#L1832)
 
-כאשר המפרט מצהיר על דפדוף באמצעות `offset`, סנכרון פאנלים קורא עד לדף ריק ובודק כפילויות לפני עדכון המלאי המקומי. בשאר ההתקנות הוא מעדכן רק את הפאנלים שהוחזרו. חשבון השירות צריך להיות בעל גישת קריאה לכל הפאנלים שמנהלים במערכת לפני הפעלת התאמה מלאה. הרשאת כתיבה לעריכת נכסים נבדקת בנפרד ב־ITA.
+השלמה מלאה של תמונת פאנלים דורשת תחום מלאי מפורש ב־`DCIM_INVENTORY_SCOPE`, הוכחת כיסוי מלאה בהתקנת שרת ה־ITA ו־`DCIM_CONFIRMED_FULL_SCOPE=true`. הסנכרון בודק את מספר התוצאות הכולל והכפילויות. תוצאה חלקית מעדכנת את הנכסים שהוחזרו ומשמרת את היתר. סטטוס ״חסר במלאי״ מוגדר בנפרד ממצב הפאנל. ניתן להגדיר את שם מאפיין קיבולת הפאנל באמצעות `DCIM_PANEL_CAPACITY_PROPERTY`. [ארכיטקטורת השירותים](omegaApp/Architecture.md)

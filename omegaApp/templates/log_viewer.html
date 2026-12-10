@@ -8,21 +8,30 @@
 {% block content %}
 <div class="log-viewer-container">
     <div class="log-viewer-header">
-        <h2>Log Viewer</h2>
+        <h2>לוגים</h2>
     </div>
+    {% if allowed('ops.read') %}
+    <details id="operation-status" data-url="{{ url_for('operations.operational_status') }}">
+        <summary>סטטוס תפעולי</summary>
+        <button type="button" id="refresh-operation-status">רענון סטטוס</button>
+        <div id="operation-details" role="status"></div>
+    </details>
+    {% endif %}
     
     <!-- Search Form -->
     <div class="search-form-card">
         <div class="search-form-container">
-            <form id="searchForm">
+            <form id="log-search-form"
+                  data-search-url="{{ url_for('log_viewer.search_logs') }}"
+                  data-today-url="{{ url_for('log_viewer.today_logs') }}"
+                  data-today="{{ log_today }}" data-start="{{ log_start }}">
                 <div class="search-form-row">
                     <div class="search-form-group">
-                        <label for="keyword">Search Keyword</label>
-                        <input type="text" id="keyword" name="keyword" placeholder="Enter keyword...">
+                        <label for="keyword">מילת חיפוש</label>
+                        <input type="text" id="keyword" name="keyword" placeholder="הזינו מילת חיפוש">
                     </div>
                     <div class="search-form-group">
-                        <label for="severity">Log Level</label>
-                        <div class="severity-filters">
+                        <div class="severity-filters" role="group" aria-label="רמת לוג">
                             <label class="severity-checkbox">
                                 <input type="checkbox" name="severity" value="ERROR" checked> 
                                 <span class="severity-label error">ERROR</span>
@@ -42,25 +51,24 @@
                         </div>
                     </div>
                     <div class="search-form-group">
-                        <label for="lineCount">Lines to Show</label>
+                        <label for="lineCount">מספר אירועים</label>
                         <select id="lineCount" name="lineCount" class="form-select">
-                            <option value="1000">Last 1000 lines</option>
-                            <option value="5000">Last 5000 lines</option>
-                            <option value="10000">Last 10000 lines</option>
-                            <option value="-1">All lines</option>
+                            <option value="1000">1,000 האחרונים</option>
+                            <option value="5000">5,000 האחרונים</option>
+                            <option value="10000">10,000 האחרונים</option>
                         </select>
                     </div>
                     <div class="search-form-group">
-                        <label for="startDate">Start Date</label>
+                        <label for="startDate">מתאריך (UTC)</label>
                         <input type="date" id="startDate" name="startDate">
                     </div>
                     <div class="search-form-group">
-                        <label for="endDate">End Date</label>
+                        <label for="endDate">עד תאריך (UTC)</label>
                         <input type="date" id="endDate" name="endDate">
                     </div>
                     <div class="search-buttons">
-                        <button type="button" class="btn-search" onclick="searchLogs(); return false;">Search</button>
-                        <button type="button" class="btn-today" id="showTodayBtn">Show Today's Logs</button>
+                        <button type="submit" class="btn-search">חיפוש</button>
+                        <button type="button" class="btn-today" id="showTodayBtn">לוגים מהיום</button>
                     </div>
                 </div>
             </form>
@@ -76,13 +84,14 @@
     <!-- Results -->
     <div class="results-card">
         <div class="results-header">
-            <h5 class="results-title">Log Results</h5>
+            <h5 class="results-title">תוצאות</h5>
             <div class="results-actions">
-                <button class="btn-action" id="copyLogsBtn">Copy</button>
-                <button class="btn-action" id="downloadLogsBtn">Download</button>
+                <button class="btn-action" id="copyLogsBtn">העתקה</button>
+                <button class="btn-action" id="downloadLogsBtn">הורדה</button>
             </div>
         </div>
-        <div id="logResults" class="log-container">
+        <p id="log-load-status" role="status"></p>
+        <div id="logResults" class="log-container" aria-busy="false">
             <!-- Logs will be displayed here -->
         </div>
     </div>

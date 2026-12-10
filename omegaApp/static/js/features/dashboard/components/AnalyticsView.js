@@ -54,6 +54,7 @@ export default class AnalyticsView {
                     </div>
                 </div>
             </div>
+            <p class="measurement-coverage"></p>
             <div class="analytics-content">
                 <div id="basicAnalytics" class="tab-content active"></div>
                 <div id="advancedAnalytics" class="tab-content"></div>
@@ -407,6 +408,7 @@ export default class AnalyticsView {
         });
 
         // Update location selector options
+        const previous = locationSelect.value;
         locationSelect.innerHTML = '<option value="">בחר מיקום...</option>';
         Array.from(locations).sort().forEach(location => {
             const option = document.createElement('option');
@@ -414,6 +416,7 @@ export default class AnalyticsView {
             option.textContent = location;
             locationSelect.appendChild(option);
         });
+        if (locations.has(previous)) locationSelect.value = previous;
     }
 
     getFilteredServers() {
@@ -452,6 +455,9 @@ export default class AnalyticsView {
 
     updateAnalytics() {
         const filteredServers = this.getFilteredServers();
+        const count = key => filteredServers.filter(s => Number.isFinite(s[key]?.avg)).length;
+        this.container.querySelector('.measurement-coverage').textContent =
+            `כיסוי מדידות בגרפים: חשמל ${count('power')}/${filteredServers.length}, טמפרטורה ${count('temperature')}/${filteredServers.length}`;
         this.basicAnalytics.update(filteredServers);
         this.advancedAnalytics.update(filteredServers);
     }

@@ -1,19 +1,22 @@
 <!DOCTYPE html>
-<html lang="he" dir="rtl" data-user="{{ g.username }}">
+<html lang="he" dir="rtl" data-user="{{ g.username }}" data-app-root="{{ request.script_root }}" data-capabilities='{{ g.capabilities | default([]) | list | tojson }}'>
 
 <head>
     <meta charset="UTF-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="icon" href="\static\Ω.jpg">
+    <link rel="icon" href="{{ url_for('static', filename='Ω.jpg') }}">
     <title>{% block title %}אומגה מטה{% endblock %}</title>
-    <script src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
+    {% if request.endpoint in ('panels.index', 'server_dashboard.index', 'powerConsumer.search', 'log_viewer.view_logs') %}
+    <script defer src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
+    {% endif %}
     <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tutorial.css') }}">
-    <link rel="stylesheet" href="/static/css/features/dashboard/charts/charts.css">
+    {% if request.endpoint in ('server_dashboard.index', 'log_viewer.view_logs') %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/features/dashboard/charts/charts.css') }}">
+    {% endif %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/features/chat/index.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/duty-roster.css') }}">
     {% block head %}{% endblock %}
 </head>
 
@@ -24,7 +27,7 @@
         <nav>
             <ul>
                 <li>
-                    <button id="openSearchBtn" aria-label="Search">
+                    <button id="openSearchBtn" aria-label="חיפוש שרת או מסד">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                             <path
                                 d="M11 19C15.4183 19 19 15.4183 19 11C19 6.58172 15.4183 3 11 3C6.58172 3 3 6.58172 3 11C3 15.4183 6.58172 19 11 19Z"
@@ -35,7 +38,7 @@
                     </button>
                 </li>
                 <li>
-                    <a href="{{url_for('index')}}" class="{{ 'active' if request.endpoint == 'index' }}">ראשי</a>
+                    <a href="{{url_for('index')}}" class="{{ 'active' if request.endpoint == 'omega.index' }}">ראשי</a>
                 </li>
                 <li>
                     <a href="{{url_for('panels.index')}}"
@@ -52,14 +55,16 @@
                     <a href="{{ url_for('server_dashboard.index') }}" 
                         class="{{ 'active' if request.endpoint == 'server_dashboard.index' }}">דשבורד שרתים</a>
                 </li>
-                <li class="hidden-nav-item">
+                <li>
                     <a href="{{ url_for('duty_roster.index') }}" 
                         class="{{ 'active' if request.endpoint == 'duty_roster.index' }}">ניהול תורנויות</a>
                 </li>
-                <li class="hidden-nav-item">
+                {% if allowed('logs.read') %}
+                <li>
                     <a href="{{ url_for('log_viewer.view_logs') }}" 
                         class="{{ 'active' if request.endpoint == 'log_viewer.view_logs' }}">הצגת לוגים</a>
                 </li>
+                {% endif %}
             </ul>
         </nav>
         {% endblock %}
@@ -118,18 +123,6 @@
                     }
                 });
 
-                // Handle hidden nav items
-                const hiddenItems = document.querySelectorAll('.hidden-nav-item');
-                document.addEventListener('keydown', (e) => {
-                    if (e.ctrlKey) {
-                        hiddenItems.forEach(item => item.classList.add('show'));
-                    }
-                });
-                document.addEventListener('keyup', (e) => {
-                    if (!e.ctrlKey) {
-                        hiddenItems.forEach(item => item.classList.remove('show'));
-                    }
-                });
             } catch (error) {
                 console.error('Error initializing tutorial:', error);
             }

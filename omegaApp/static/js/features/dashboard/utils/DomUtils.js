@@ -1,3 +1,9 @@
+const htmlEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+export function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => htmlEntities[char]);
+}
+
 export function createChartTypeButtons(chartId) {
     const buttons = [];
     
@@ -154,4 +160,4 @@ export function createChartModal() {
     };
     
     return { modal, canvasId };
-} 
+}

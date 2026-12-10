@@ -16,13 +16,16 @@ export function showNotification(type, message) {
     // Create notification element
     const notification = document.createElement('div');
     notification.className = `notification ${type}`;
+    notification.setAttribute('role', type === 'error' ? 'alert' : 'status');
     
     // Create message span
     const messageSpan = document.createElement('span');
     messageSpan.textContent = message;
     
     // Create close button with SVG icon
-    const closeButton = document.createElement('span');
+    const closeButton = document.createElement('button');
+    closeButton.type = 'button';
+    closeButton.setAttribute('aria-label', 'סגירת ההודעה');
     closeButton.className = 'notification-close';
     closeButton.innerHTML = `
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

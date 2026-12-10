@@ -57,13 +57,14 @@ export async function handleEditClick(event) {
     console.log("Edit button clicked for row ID:", rowId);
 
     try {
-        const response = await fetch(`${rowId}/edit`);
+        const response = await fetch(`${encodeURIComponent(rowId)}/edit`);
         if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
         }
 
         const data = await response.json();
         elements.editForm.dataset.revision = data.revision;
+        elements.editForm.reset();
         populateEditForm(data);
         openModal();
     } catch (error) {
@@ -107,7 +108,7 @@ function populateEditForm(data) {
     formElements.redCheckbox.checked = false;
     formElements.blackCheckbox.checked = false;
     if (data.classification) {
-        data.classification.split("+").forEach(cls => {
+        data.classification.toLowerCase().split("+").forEach(cls => {
             const checkbox = document.getElementById(`edit-classification-${cls}`);
             if (checkbox) checkbox.checked = true;
         });

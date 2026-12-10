@@ -1,7 +1,9 @@
 from typing import Optional, Any
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+import os
 import sqlite3
 from sqlite3 import Row
+from pathlib import Path
 import click
 from flask import current_app, g
 from flask.cli import with_appcontext
@@ -87,7 +89,31 @@ def execute_write_query(query: str, params: tuple = ()) -> Any:
         raise DatabaseError(f"Write operation failed: {e}")
 
 
+@click.command("backup-db")
+@click.argument("destination", type=click.Path(path_type=Path, dir_okay=False))
+@with_appcontext
+def backup_db(destination):
+    """Create a consistent SQLite backup at a new path."""
+    source = Path(current_app.config["DATABASE"])
+    if not source.is_file():
+        raise click.ClickException("The configured database does not exist")
+    try:
+        os.close(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except OSError as exc:
+        raise click.ClickException(str(exc)) from exc
+    try:
+        with closing(sqlite3.connect(destination)) as target:
+            get_db().backup(target)
+            if target.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("Backup did not pass quick_check")
+    except (OSError, sqlite3.Error) as exc:
+        destination.unlink(missing_ok=True)
+        raise click.ClickException("Database backup failed") from exc
+    click.echo(f"Database backed up to {destination}.")
+
+
 def init_app(app: Any) -> None:
     """Register database functions with the Flask app."""
     app.teardown_appcontext(close_db)
     app.cli.add_command(init_db_command)
+    app.cli.add_command(backup_db)

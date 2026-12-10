@@ -1,31 +1,47 @@
-from jira import JIRA
 import os
+from urllib.parse import quote
+
+from flask import current_app, has_app_context
+from jira import JIRA
+from jira.exceptions import JIRAError
+from requests import RequestException
+
 from ..logger_manager import LoggerManager
+from .jira_rest import JiraFailure, JiraRest, quoted, wait_seconds
 
 logger = LoggerManager().get_logger()
-
-# Define Epic categories
-HARDWARE_EPICS = {
-    "CISCO": "תקלות חומרה CISCO",
-    "HP": "תקלות חומרה HP",
-    "DELL": "תקלות חומרה DELL",
-    "IBM": "תקלות חומרה IBM",
-    "SWITCH": "תקלה במתג",
-    "INFRASTRUCTURE": "תקלות תשתית",
-    "ROUTER": "תקלה בנתב",
-}
+JIRA_CLIENT_ERRORS = (
+    JIRAError,
+    JiraFailure,
+    RequestException,
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+)
 
 
 class JiraIntegration:
     def __init__(self, config=None):
-        self.config = config or {}
+        self.config = (
+            config
+            if config is not None
+            else (current_app.config if has_app_context() else {})
+        )
+        self.rest = None
         self.jira = None
         self.initialize_jira()
 
     def initialize_jira(self):
         """Initialize JIRA client with credentials"""
         try:
-            # Get credentials from environment or config
+            deployment = self.config.get("JIRA_DEPLOYMENT") or "legacy"
+            if deployment in ("cloud", "data_center"):
+                self.rest = self.jira = JiraRest(self.config)
+                return
+            if deployment != "legacy":
+                raise ValueError("Unsupported Jira deployment")
+            # Legacy installations retain the SDK authentication contract.
             jira_server = os.getenv("JIRA_SERVER") or self.config.get("JIRA_SERVER")
             jira_email = os.getenv("JIRA_EMAIL") or self.config.get("JIRA_EMAIL")
             jira_api_token = os.getenv("JIRA_API_TOKEN") or self.config.get(
@@ -33,39 +49,18 @@ class JiraIntegration:
             )
 
             if not all([jira_server, jira_email, jira_api_token]):
-                logger.error("Missing JIRA credentials")
+                logger.debug("Jira credentials not configured")
                 return
 
             self.jira = JIRA(
                 server=jira_server,
+                options={"verify": self.config.get("JIRA_CA") or True},
                 timeout=(4, 25),
                 max_retries=0,
                 basic_auth=(jira_email, jira_api_token),
             )
-        except Exception as e:
-            logger.error(f"Failed to initialize JIRA client: {str(e)}")
-
-    def get_or_create_epic(self, project_key, epic_name):
-        """Get existing epic or create a new one"""
-        try:
-            # Search for existing epic
-            jql = f'project = {project_key} AND issuetype = Epic AND summary ~ "{epic_name}"'
-            epics = self.jira.search_issues(jql, maxResults=False)
-
-            if epics:
-                return epics[0]
-
-            # Create new epic if not found
-            epic_dict = {
-                "project": {"key": project_key},
-                "summary": epic_name,
-                "issuetype": {"name": "Epic"},
-            }
-
-            return self.jira.create_issue(fields=epic_dict)
-        except Exception as e:
-            logger.error(f"Failed to get/create epic: {str(e)}")
-            return None
+        except JIRA_CLIENT_ERRORS as e:
+            logger.warning("Jira client initialization failed (%s)", type(e).__name__)
 
     def create_issue(
         self,
@@ -79,27 +74,26 @@ class JiraIntegration:
         """Create a new JIRA incident and link it to appropriate epic"""
         try:
             if not self.jira:
-                raise Exception("JIRA client not initialized")
+                raise JiraFailure("jira_unavailable", "Jira unavailable", 503)
 
-            # Always create as Incident type
+            if self.rest:
+                return self.rest.create(summary, description, label, hardware_type)
+            # Legacy installations use their configured issue type and project key.
             issue_dict = {
                 "project": {"key": project_key},
                 "summary": summary,
                 "description": description,
-                "issuetype": {"name": "Incident"},
+                "issuetype": {"name": issue_type},
                 "labels": [label] if label else [],
             }
 
-            # Create the incident
+            epic = (self.config.get("JIRA_EPIC_MAP") or {}).get(
+                (hardware_type or "").upper()
+            )
+            if epic:
+                field = self.config.get("JIRA_EPIC_FIELD") or "parent"
+                issue_dict[field] = {"key": epic} if field == "parent" else epic
             new_issue = self.jira.create_issue(fields=issue_dict)
-
-            # Link to appropriate epic if hardware type is provided
-            if hardware_type and hardware_type.upper() in HARDWARE_EPICS:
-                epic_name = HARDWARE_EPICS[hardware_type.upper()]
-                epic = self.get_or_create_epic(project_key, epic_name)
-                if epic:
-                    # Link issue to epic
-                    self.jira.add_issues_to_epic(epic.id, [new_issue.id])
 
             # Ensure proper URL construction
             jira_url = new_issue.permalink()
@@ -110,39 +104,85 @@ class JiraIntegration:
                 "issue_id": new_issue.id,
                 "url": jira_url,
             }
-        except Exception as e:
-            logger.error(f"Failed to create JIRA issue: {str(e)}")
-            return {"success": False, "error": str(e)}
+        except JiraFailure:
+            raise
+        except JIRAError as exc:
+            status = exc.status_code or 502
+            if status == 429:
+                headers = exc.response.headers if exc.response is not None else {}
+                raise JiraFailure(
+                    "jira_rate_limited",
+                    "Jira rate limit reached",
+                    429,
+                    wait_seconds(headers.get("Retry-After")),
+                ) from exc
+            raise JiraFailure(
+                "jira_validation" if status < 500 else "jira_upstream",
+                "Jira create failed",
+                status if status in (400, 403, 404, 409, 422) else 502,
+                uncertain=status >= 500 or status == 408,
+            ) from exc
+        except Exception as exc:
+            raise JiraFailure(
+                "jira_unknown", "Jira creation outcome unknown", uncertain=True
+            ) from exc
 
     def get_current_user(self):
         """Get current user information using JIRA API"""
         try:
             if not self.jira:
-                raise Exception("JIRA client not initialized")
+                raise JiraFailure("jira_unavailable", "Jira unavailable", 503)
 
-            user = self.jira.myself()
+            rest = getattr(self, "rest", None)
+            user = (
+                rest.request("GET", rest.platform + "/myself")
+                if rest
+                else self.jira.myself()
+            )
             return {
                 "success": True,
                 "user": {
-                    "accountId": user.accountId,
-                    "displayName": user.displayName,
-                    "emailAddress": user.emailAddress,
-                    "active": user.active,
-                    "timeZone": user.timeZone,
-                    "locale": user.locale,
+                    key: user.get(key)
+                    for key in (
+                        "accountId",
+                        "name",
+                        "displayName",
+                        "emailAddress",
+                        "active",
+                        "timeZone",
+                        "locale",
+                    )
                 },
             }
-        except Exception as e:
-            logger.error(f"Failed to get current user: {str(e)}")
-            return {"success": False, "error": str(e)}
+        except JIRA_CLIENT_ERRORS as e:
+            logger.warning("Failed to get current user (%s)", type(e).__name__)
+            return {"success": False, "error": "Jira service unavailable"}
 
     def get_user_projects(self):
         """Get projects accessible by the current user"""
         try:
             if not self.jira:
-                raise Exception("JIRA client not initialized")
+                raise JiraFailure("jira_unavailable", "Jira unavailable", 503)
 
             # Get all accessible projects for the user
+            if getattr(self, "rest", None):
+                return {
+                    "success": True,
+                    "projects": [
+                        {
+                            key: row.get(key)
+                            for key in (
+                                "key",
+                                "name",
+                                "id",
+                                "projectTypeKey",
+                                "simplified",
+                                "style",
+                            )
+                        }
+                        for row in self.rest.projects()
+                    ],
+                }
             projects = self.jira.projects()
 
             return {
@@ -152,62 +192,98 @@ class JiraIntegration:
                         "key": project.key,
                         "name": project.name,
                         "id": project.id,
-                        "projectTypeKey": project.projectTypeKey,
-                        "simplified": project.simplified,
-                        "style": project.style,
+                        "projectTypeKey": getattr(project, "projectTypeKey", None),
+                        "simplified": getattr(project, "simplified", None),
+                        "style": getattr(project, "style", None),
                     }
                     for project in projects
                 ],
             }
-        except Exception as e:
-            logger.error(f"Failed to get user projects: {str(e)}")
-            return {"success": False, "error": str(e)}
+        except JIRA_CLIENT_ERRORS as e:
+            logger.warning("Failed to get user projects (%s)", type(e).__name__)
+            return {"success": False, "error": "Jira service unavailable"}
 
     def get_user_groups(self):
         """Get groups that the current user belongs to"""
         try:
             if not self.jira:
-                raise Exception("JIRA client not initialized")
+                raise JiraFailure("jira_unavailable", "Jira unavailable", 503)
 
-            # Get current user's account ID
+            if getattr(self, "rest", None):
+                user = self.rest.request(
+                    "GET", self.rest.platform + "/myself", params={"expand": "groups"}
+                )
+                return {
+                    "success": True,
+                    "groups": user.get("groups", {}).get("items", []),
+                }
             user = self.jira.myself()
-
-            # Get user's groups
-            groups = self.jira.user_groups(user.accountId)
-
+            identity = user.get("accountId") or user["name"]
+            groups = (
+                self.jira.user(identity, expand="groups")
+                .raw.get("groups", {})
+                .get("items", [])
+            )
             return {
                 "success": True,
                 "groups": [
-                    {
-                        "name": group.name,
-                        "groupId": group.groupId if hasattr(group, "groupId") else None,
-                    }
+                    {"name": group["name"], "groupId": group.get("groupId")}
                     for group in groups
                 ],
             }
-        except Exception as e:
-            logger.error(f"Failed to get user groups: {str(e)}")
-            return {"success": False, "error": str(e)}
+        except JIRA_CLIENT_ERRORS as e:
+            logger.warning("Failed to get user groups (%s)", type(e).__name__)
+            return {"success": False, "error": "Jira service unavailable"}
 
     def get_user_permissions(self, project_key=None):
         """Get permissions for the current user, optionally for a specific project"""
         try:
             if not self.jira:
-                raise Exception("JIRA client not initialized")
+                raise JiraFailure("jira_unavailable", "Jira unavailable", 503)
 
-            permissions = self.jira.my_permissions(projectKey=project_key)
+            if getattr(self, "rest", None):
+                permissions = self.rest.request(
+                    "GET",
+                    self.rest.platform + "/mypermissions",
+                    params={
+                        "projectKey": project_key,
+                        "permissions": "BROWSE_PROJECTS,CREATE_ISSUES,TRANSITION_ISSUES",
+                    },
+                )
+            else:
+                permissions = self.jira.my_permissions(projectKey=project_key)
 
-            return {"success": True, "permissions": permissions.permissions}
-        except Exception as e:
-            logger.error(f"Failed to get user permissions: {str(e)}")
-            return {"success": False, "error": str(e)}
+            return {"success": True, "permissions": permissions["permissions"]}
+        except JIRA_CLIENT_ERRORS as e:
+            logger.warning("Failed to get user permissions (%s)", type(e).__name__)
+            return {"success": False, "error": "Jira service unavailable"}
 
     def get_issue(self, issue_key):
         """Get JIRA issue details"""
         try:
             if not self.jira:
-                raise Exception("JIRA client not initialized")
+                raise JiraFailure("jira_unavailable", "Jira unavailable", 503)
 
+            if self.rest:
+                data = self.rest.request(
+                    "GET",
+                    self.rest.platform + "/issue/" + quote(str(issue_key), safe=""),
+                    params={
+                        "fields": "summary,description,status,created,updated,assignee,priority"
+                    },
+                )
+                fields = data["fields"]
+                return {
+                    "success": True,
+                    "key": data["key"],
+                    "summary": fields["summary"],
+                    "description": fields.get("description"),
+                    "status": fields["status"]["name"],
+                    "created": fields["created"],
+                    "updated": fields["updated"],
+                    "assignee": (fields.get("assignee") or {}).get("displayName"),
+                    "priority": (fields.get("priority") or {}).get("name"),
+                }
             issue = self.jira.issue(issue_key)
             return {
                 "success": True,
@@ -224,17 +300,24 @@ class JiraIntegration:
                 if issue.fields.priority
                 else None,
             }
-        except Exception as e:
-            logger.error(f"Failed to get JIRA issue: {str(e)}")
-            return {"success": False, "error": str(e)}
+        except JIRA_CLIENT_ERRORS as e:
+            logger.warning("Failed to get JIRA issue (%s)", type(e).__name__)
+            return {"success": False, "error": "Jira service unavailable"}
 
     def search_team_issues(self, project_key, jql_extra=""):
         """Search for team's JIRA issues"""
         try:
             if not self.jira:
-                raise Exception("JIRA client not initialized")
+                raise JiraFailure("jira_unavailable", "Jira unavailable", 503)
 
-            jql = f"project = {project_key} {jql_extra}".strip()
+            jql = f"project = {quoted(project_key)} {jql_extra}".strip()
+            if self.rest:
+                return {
+                    "success": True,
+                    "issues": [
+                        ticket for page in self.rest.issue_pages(jql) for ticket in page
+                    ],
+                }
             issues = self.jira.search_issues(jql, maxResults=False)
 
             return {
@@ -242,7 +325,10 @@ class JiraIntegration:
                 "issues": [
                     {
                         "key": issue.key,
+                        "id": str(issue.id),
+                        "updated": issue.fields.updated,
                         "category": issue.fields.status.statusCategory.key,
+                        "labels": getattr(issue.fields, "labels", []),
                         "url": issue.permalink(),
                         "summary": issue.fields.summary,
                         "status": issue.fields.status.name,
@@ -254,19 +340,6 @@ class JiraIntegration:
                     for issue in issues
                 ],
             }
-        except Exception as e:
-            logger.error(f"Failed to search JIRA issues: {str(e)}")
-            return {"success": False, "error": str(e)}
-
-    def update_issue_status(self, issue_key, transition_name):
-        """Update JIRA issue status"""
-        try:
-            if not self.jira:
-                raise Exception("JIRA client not initialized")
-
-            issue = self.jira.issue(issue_key)
-            self.jira.transition_issue(issue, transition_name)
-            return {"success": True}
-        except Exception as e:
-            logger.error(f"Failed to update JIRA issue status: {str(e)}")
-            return {"success": False, "error": str(e)}
+        except JIRA_CLIENT_ERRORS as e:
+            logger.warning("Failed to search JIRA issues (%s)", type(e).__name__)
+            return {"success": False, "error": "Jira service unavailable"}

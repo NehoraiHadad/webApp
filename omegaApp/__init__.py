@@ -1,22 +1,25 @@
 """Application factory and configuration."""
 
-import json
 import os
 import secrets
 import tempfile
 from pathlib import Path
 from dotenv import load_dotenv
-from flask import Flask, jsonify
-from werkzeug.exceptions import HTTPException
+from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import db
 from .auth import DCIMTransport
 from .automation_manager import AutomationManager
+from .http_responses import register_responses
 from .llm_client import LLMClient
 from .logger_manager import LoggerManager
 from .modules.dcim_client import check_dcim
 from .panel_ports import sync_ports
-from .security import authorize
+from .operations import database_status, integration_check, operations
+from .roster_service import validate_roster_config
+from .security import allowed, authorize
+from .settings import deployment_options, validate_platform_config
 
 
 def session_key(instance):
@@ -38,21 +41,7 @@ def create_app(test_config=None):
     app = Flask(__name__, instance_relative_config=True, instance_path=instance_dir)
     app.config.from_mapping(
         SECRET_KEY=os.getenv("SECRET_KEY"),
-        ACCOUNTS=json.loads(os.getenv("OMEGA_ACCOUNTS", "{}")),
         DCIM_CA=os.getenv("DCIM_CA") or True,
-        READ_POSTS={
-            "chat.handle_message",
-            "chat.clear_conversation_state",
-            "panels.get_panels",
-            "panels.find_routes",
-            "server_dashboard.analyze_servers_dcim",
-            "powerConsumer.search",
-            "server_manager.search",
-            "dcim_api.search_assets_api",
-            "dcim_api.search_servers_api",
-            "dcim_api.bulk_search_assets",
-            "automations_api.search_server_api",
-        },
         MAX_CONTENT_LENGTH=1024 * 1024,
         DATABASE=os.getenv(
             "OMEGA_DATABASE", os.path.join(app.instance_path, "omegaapp.sqlite")
@@ -74,6 +63,8 @@ def create_app(test_config=None):
         API_KEY=os.getenv("MODEL_API_KEY", ""),
     )
 
+    app.config.from_mapping(deployment_options())
+
     if test_config is None:
         # load the instance config, if it exists, when not testing
         app.config.from_pyfile("config.py", silent=True)
@@ -81,11 +72,20 @@ def create_app(test_config=None):
         # load the test config if passed in
         app.config.from_mapping(test_config)
 
+    validate_platform_config(app.config)
+    validate_roster_config(app.config)
+    hops = app.config["TRUSTED_PROXY_HOPS"]
+    if hops:
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops, x_prefix=hops
+        )
+    app.jinja_env.globals["allowed"] = allowed
+
     instance = Path(app.instance_path)
     instance.mkdir(parents=True, exist_ok=True)
     if not app.config["SECRET_KEY"]:
         app.config["SECRET_KEY"] = session_key(instance)
-    LoggerManager(config_file="logging.json")
+    LoggerManager(config_file="logging.json", log_file=app.config["LOG_FILE"])
     from .automations import translation_manager
     from .routes import register_blueprints
     from .server_upgrade import ServerUpgrade
@@ -94,16 +94,16 @@ def create_app(test_config=None):
     app.llm_client = LLMClient(app.config["API_KEY"], app.config["MODEL_NAME"])
     app.automationManager = AutomationManager(app)
     app.automationManager.register_automation("server_upgrade", ServerUpgrade)
+    register_responses(app)
     app.before_request(authorize)
     db.init_app(app)
     app.cli.add_command(sync_ports)
     app.cli.add_command(check_dcim)
+    app.cli.add_command(database_status)
+    app.cli.add_command(integration_check)
+    app.register_blueprint(operations)
     register_blueprints(app)
     with app.app_context():
         translation_manager.refresh_translations()
-
-    @app.errorhandler(HTTPException)
-    def http_error(error):
-        return jsonify(error=error.description), error.code
 
     return app

@@ -1,94 +1,73 @@
+import { escapeText } from '../modals.js';
+
 export class DialogManager {
     constructor(modalContainer) {
         this.modalContainer = modalContainer;
     }
 
-    async showModal(title, content) {
-        console.log('Showing modal:', title);
-        return new Promise((resolve) => {
-            const modalWrapper = document.createElement('div');
-            modalWrapper.className = 'modal';
-            modalWrapper.innerHTML = `
-                    <div class="modal-content">
-                        <div class="modal-header">
-                            <h3 class="modal-title">${title}</h3>
-                            <button type="button" class="close-button" data-action="cancel">&times;</button>
-                        </div>
-                        <div class="modal-body">${content}</div>
-                    </div>
-            `;
-            
-            this.modalContainer.appendChild(modalWrapper);
-            requestAnimationFrame(() => {
-                modalWrapper.classList.add('show');
-                modalWrapper.classList.add('fade-in');
-            });
+    showModal(title, content, configure) {
+        const previous = document.activeElement;
+        const wrapper = document.createElement('div');
+        wrapper.className = 'modal show fade-in';
+        wrapper.setAttribute('role', 'dialog');
+        wrapper.setAttribute('aria-modal', 'true');
+        wrapper.setAttribute('aria-label', title);
+        wrapper.innerHTML = `<div class="modal-content">
+            <div class="modal-header"><h3 class="modal-title"></h3>
+                <button type="button" class="close-button" aria-label="סגור" data-action="cancel">&times;</button>
+            </div><div class="modal-body">${content}</div></div>`;
+        wrapper.querySelector('h3').textContent = title;
+        this.modalContainer.appendChild(wrapper);
 
-            const closeModal = (result) => {
-                console.log('Closing modal with result:', result);
-                modalWrapper.classList.remove('show');
-                modalWrapper.classList.remove('fade-in');
-                setTimeout(() => {
-                    this.modalContainer.innerHTML = '';
-                    resolve(result);
-                }, 300);
+        return new Promise(resolve => {
+            const close = value => {
+                wrapper.remove();
+                if (previous?.isConnected) previous.focus();
+                else if (previous?.id) document.getElementById(previous.id)?.focus();
+                resolve(value);
             };
-
-            modalWrapper.addEventListener('click', (e) => {
-                if (e.target === modalWrapper) {
-                    closeModal(null);
-                    return;
+            wrapper.addEventListener('click', event => {
+                const action = event.target.closest('[data-action]')?.dataset.action;
+                if (event.target === wrapper || action === 'cancel') close(null);
+                else if (action === 'confirm') close(true);
+            });
+            wrapper.addEventListener('submit', event => {
+                event.preventDefault();
+                const form = event.target;
+                if (!form.reportValidity()) return;
+                const fields = {};
+                for (const input of form.elements) {
+                    const name = input.name || input.id;
+                    if (name && !input.matches(':disabled')) fields[name] = input.value;
                 }
-                
-                const actionButton = e.target.closest('[data-action]');
-                if (!actionButton) return;
-
-                const action = actionButton.dataset.action;
-                  if (action === 'cancel') {
-                    closeModal(null);
-                    return;
-                }
-                
-                if (action === 'confirm') {
-                    closeModal(true);
-                    return;
+                close(fields);
+            });
+            const controls = () => [...wrapper.querySelectorAll('button, input, select, textarea, a[href]')]
+                .filter(el => !el.disabled && el.getClientRects().length);
+            wrapper.addEventListener('keydown', event => {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    close(null);
+                } else if (event.key === 'Tab') {
+                    const items = controls();
+                    const first = items[0], last = items.at(-1);
+                    if (event.shiftKey && document.activeElement === first) {
+                        event.preventDefault();
+                        last?.focus();
+                    } else if (!event.shiftKey && document.activeElement === last) {
+                        event.preventDefault();
+                        first?.focus();
+                    }
                 }
             });
-
-            // Handle form submissions
-            const form = modalWrapper.querySelector('form');
-            if (form) {
-                form.addEventListener('submit', (e) => {
-                    e.preventDefault();                    const data = {};
-                    
-                    // Get all form inputs
-                    form.querySelectorAll('input, select, textarea').forEach(input => {
-                        const name = input.id || input.name;
-                        if (name) {
-                            if (name === 'memberId' && input.value) {
-                                data[name] = parseInt(input.value, 10);
-                            } else {
-                                data[name] = input.value;
-                            }
-                        }
-                    });                    if (form.checkValidity()) {
-                        closeModal(data);
-                    } else {
-                        form.reportValidity();
-                    }
-                });
-            }
+            configure?.(wrapper);
+            controls()[0]?.focus();
         });
     }
 
-    async showConfirmation(title, message) {
-        return this.showModal(
-            title,
-            `<p>${message}</p>
-             <div class="modal-actions">
-                <button class="btn-secondary" data-action="cancel">ביטול</button>
-                <button class="btn-danger" data-action="confirm">אישור</button>
-             </div>`
-        );
+    showConfirmation(title, message) {
+        return this.showModal(title, `<p>${escapeText(message)}</p><div class="modal-actions">
+            <button class="btn-secondary" data-action="cancel">ביטול</button>
+            <button class="btn-danger" data-action="confirm">אישור</button></div>`);
     }
 }

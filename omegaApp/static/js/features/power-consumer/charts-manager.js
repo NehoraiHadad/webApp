@@ -9,7 +9,7 @@ class PowerChartsManager {
     init() {
         const canvases = document.querySelectorAll('[id^="powerChart_"]');
         canvases.forEach(canvas => {
-            const assetId = canvas.id.split('_')[1];
+            const assetId = canvas.id.slice('powerChart_'.length);
             this.createChart(canvas, assetId);
         });
 
@@ -61,7 +61,7 @@ class PowerChartsManager {
 
     getBarData(powerData) {
         return {
-            labels: ['שעה', 'יום', 'חודש', 'שנה'],
+            labels: powerData.labels,
             datasets: [
                 {
                     label: 'עלות חשמל בלבד',
@@ -83,7 +83,7 @@ class PowerChartsManager {
 
     getLineData(powerData) {
         return {
-            labels: ['שעה', 'יום', 'חודש', 'שנה'],
+            labels: powerData.labels,
             datasets: [
                 {
                     label: 'עלות חשמל בלבד',
@@ -140,35 +140,8 @@ class PowerChartsManager {
     }
 
     getPowerData(assetId) {
-        const card = document.querySelector(`[data-asset-id="${assetId}"]`);
-        if (!card) return null;
-
-        // חילוץ ערך הצריכה מהאטריביוט
-        const powerValueElement = card.querySelector('.power-value');
-        const powerValue = parseInt(powerValueElement.dataset.watts);
-
-        // חישוב העלויות
-        const wattsPerKw = powerValue / 1000;
-        const pricePerKwh = 0.4;
-        const multiplier = 1.7;
-
-        // חישוב עלויות בסיסיות
-        const hourBasic = wattsPerKw * pricePerKwh;
-        const dayBasic = hourBasic * 24;
-        const monthBasic = dayBasic * 30;
-        const yearBasic = monthBasic * 12;
-
-        // חישוב עלויות כולל נלווים
-        const hourTotal = hourBasic * multiplier;
-        const dayTotal = dayBasic * multiplier;
-        const monthTotal = monthBasic * multiplier;
-        const yearTotal = yearBasic * multiplier;
-
-        return {
-            basicCosts: [hourBasic, dayBasic, monthBasic, yearBasic],
-            totalCosts: [hourTotal, dayTotal, monthTotal, yearTotal],
-            powerValue
-        };
+        const canvas = document.getElementById(`powerChart_${assetId}`);
+        return canvas?.dataset.estimate ? JSON.parse(canvas.dataset.estimate) : null;
     }
 
     updateVisibleChart() {
@@ -282,25 +255,6 @@ class PowerChartsManager {
     }
 }
 
-function loadChartJS() {
-    return new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/chart.js';
-        script.onload = resolve;
-        script.onerror = reject;
-        document.head.appendChild(script);
-    });
-}
-
-document.addEventListener('DOMContentLoaded', async () => {
-    try {
-        try {
-            await loadChartJS();
-        } catch (error) {
-            console.error('Error loading Chart.js:', error);
-        }
-        window.powerChartsManager = new PowerChartsManager();
-    } catch (error) {
-        console.error('Error loading Chart.js:', error);
-    }
-}); 
+document.addEventListener('DOMContentLoaded', () => {
+    if (typeof Chart === 'function') window.powerChartsManager = new PowerChartsManager();
+});

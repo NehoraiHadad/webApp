@@ -5,11 +5,29 @@ from flask.cli import with_appcontext
 from ..auth import transport
 
 
+class AmbiguousAsset(ValueError):
+    def __init__(self, rows):
+        super().__init__("Select an IT Advisor asset by its identifier")
+        self.candidates = [
+            {"id": row["id"], "name": row.get("name") or ""} for row in rows[:10]
+        ]
+
+
 class DCIMClient:
     def search_asset(self, search_params, include_details=True):
         params = dict(search_params)
         limit = params.pop("limit", 100)
-        rows, _ = self._search_page(params, limit)
+        rows, total = self._search_page(params, limit)
+        if len(rows) > 1 or (total is not None and total > 1):
+            raise AmbiguousAsset(rows)
+        if rows and total is None:
+            contract = transport().search_contract
+            if contract.offset:
+                more, _ = self._search_page(params, limit, offset=1)
+                if more:
+                    raise AmbiguousAsset(rows + more)
+            elif min(limit, contract.maximum or limit) == 1:
+                raise AmbiguousAsset(rows)
         if not rows:
             return None
         return self.get_asset_details(rows[0]["id"]) if include_details else rows[0]
@@ -30,10 +48,14 @@ class DCIMClient:
             raise ValueError(
                 "The selected IT Advisor API does not declare offset pagination"
             )
+        if service.contract_error:
+            raise ValueError(service.contract_error)
         payload = service.request("GET", "assets/search", params=params).json()
         total = None
         if isinstance(payload, dict):
             total = payload.get("total")
+            if total is not None and (type(total) is not int or total < 0):
+                raise ValueError("Invalid IT Advisor reported total")
             payload = next(
                 (payload[k] for k in ("assets", "items", "results") if k in payload),
                 None,
@@ -45,10 +67,8 @@ class DCIMClient:
             for r in payload
         ):
             raise ValueError("Invalid IT Advisor search response")
-        if (
-            contract.offset
-            and type(total) is int
-            and (offset + len(payload) > total or (not payload and offset < total))
+        if type(total) is int and (
+            offset + len(payload) > total or (not payload and offset < total)
         ):
             raise ValueError("IT Advisor search ended before the reported total")
         return payload, total if type(total) is int else None
@@ -67,6 +87,10 @@ class DCIMClient:
         )
 
     def iter_assets(self, asset_type, query=None, page_size=100):
+        for rows, _ in self.search_pages(asset_type, query, page_size):
+            yield from rows
+
+    def search_pages(self, asset_type, query=None, page_size=100):
         contract = transport().search_contract
         limit = page_size if contract.offset else max(1000, page_size)
         if contract.maximum is not None:
@@ -86,6 +110,7 @@ class DCIMClient:
                     raise ValueError(
                         "IT Advisor search did not return the reported total"
                     )
+                yield [], total
                 return
             for row in rows:
                 if row["id"] in seen:
@@ -93,7 +118,7 @@ class DCIMClient:
                         "IT Advisor returned a duplicate asset or repeated a page"
                     )
                 seen.add(row["id"])
-                yield row
+            yield rows, total
             if not contract.offset:
                 if (expected_total is not None and len(seen) != expected_total) or (
                     expected_total is None and len(rows) >= limit

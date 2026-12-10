@@ -1,3 +1,5 @@
+import { appUrl } from '../../../core/http.js';
+import { escapeHtml } from '../utils/DomUtils.js';
 export default class ServerDetails {
     constructor() {
         this.initializeModal();
@@ -51,6 +53,9 @@ export default class ServerDetails {
         return `
             <div class="server-details-content">
                 ${this.createBasicInfoSection(server)}
+                <p>מקור: ${escapeHtml(server.source || '—')} · מועד הקובץ: ${escapeHtml(server.last_updated || '—')}</p>
+                ${server.duplicate_sources?.length ? '<p>מקורות מתנגשים: ' + server.duplicate_sources.map(item => escapeHtml(item.file)).join(', ') + '</p>' : ''}
+                ${server.diagnostics?.length ? '<ul>' + server.diagnostics.map(note => '<li>' + escapeHtml(note) + '</li>').join('') + '</ul>' : ''}
                 ${this.createLocationSection(server)}
                 ${this.createHardwareSection(server)}
                 ${this.createInternalDevicesSection(server)}
@@ -67,19 +72,19 @@ export default class ServerDetails {
                 <div class="details-grid">
                     <div class="details-item">
                         <span class="details-label">כתובת IP</span>
-                        <span class="details-value">${server.mgmt_ip || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.mgmt_ip ?? 'N/A')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">מספר סידורי</span>
-                        <span class="details-value">${server.serial || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.serial ?? 'N/A')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">דגם</span>
-                        <span class="details-value">${server.model || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.model ?? 'N/A')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">יצרן</span>
-                        <span class="details-value">${server.vendor || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.vendor ?? 'N/A')}</span>
                     </div>
                 </div>
             </div>
@@ -93,19 +98,19 @@ export default class ServerDetails {
                 <div class="details-grid">
                     <div class="details-item">
                         <span class="details-label">חדר שרתים</span>
-                        <span class="details-value">${server.location?.data_center || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.location?.data_center ?? 'N/A')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">חדר</span>
-                        <span class="details-value">${server.location?.room || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.location?.room ?? 'N/A')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">מסד</span>
-                        <span class="details-value">${server.location?.rack || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.location?.rack ?? 'N/A')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">מיקום במסד</span>
-                        <span class="details-value">${server.location?.u || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.location?.u ?? 'N/A')}</span>
                     </div>
                 </div>
             </div>
@@ -119,15 +124,15 @@ export default class ServerDetails {
                 <div class="details-grid">
                     <div class="details-item">
                         <span class="details-label">זיכרון</span>
-                        <span class="details-value">${server.memory?.total || 'N/A'} GiB</span>
+                        <span class="details-value">${escapeHtml(server.memory?.total ?? 'N/A')} GiB</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">מספר מעבדים</span>
-                        <span class="details-value">${server.processors?.count || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.processors?.count ?? 'N/A')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">ליבות למעבד</span>
-                        <span class="details-value">${server.processors?.cores_per_cpu || 'N/A'}</span>
+                        <span class="details-value">${escapeHtml(server.processors?.cores_per_cpu ?? 'N/A')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">סה"כ ליבות</span>
@@ -145,8 +150,8 @@ export default class ServerDetails {
             .map(device => `
                 <div class="details-item device-item">
                     <div class="device-info">
-                        <span class="device-name">${device.name || 'N/A'}</span>
-                        <span class="device-meta">${device.vendor || 'N/A'} | ${device.class || 'N/A'}</span>
+                        <span class="device-name">${escapeHtml(device.name ?? 'N/A')}</span>
+                        <span class="device-meta">${escapeHtml(device.vendor ?? 'N/A')} | ${escapeHtml(device.class ?? 'N/A')}</span>
                     </div>
                 </div>
             `).join('');
@@ -180,16 +185,16 @@ export default class ServerDetails {
                                         <line x1="6" y1="16" x2="6.01" y2="16"/>
                                         <line x1="10" y1="16" x2="10.01" y2="16"/>
                                     </svg>
-                                    ${controller}
+                                    ${escapeHtml(controller)}
                                 </h5>
                                 <div class="drives-grid">
                                     ${Array.isArray(drives) ? drives.map(drive => `
                                         <div class="drive-item">
                                             <div class="drive-info">
-                                                <span class="drive-model">${drive.model || 'N/A'}</span>
+                                                <span class="drive-model">${escapeHtml(drive.model ?? 'N/A')}</span>
                                                 <div class="drive-meta">
-                                                    <span class="drive-id">${drive.id || 'N/A'}</span>
-                                                    <span class="drive-capacity">${drive.capacity_gb || 'N/A'} GB</span>
+                                                    <span class="drive-id">${escapeHtml(drive.id ?? 'N/A')}</span>
+                                                    <span class="drive-capacity">${escapeHtml(drive.capacity_gb ?? 'N/A')} GB</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -214,16 +219,16 @@ export default class ServerDetails {
                                         <path d="M2 12h8"/>
                                         <path d="M2 16h6"/>
                                     </svg>
-                                    ${controller}
+                                    ${escapeHtml(controller)}
                                 </h5>
                                 <div class="drives-grid">
                                     ${Array.isArray(devices) ? devices.map(device => `
                                         <div class="drive-item">
                                             <div class="drive-info">
-                                                <span class="drive-model">${device.name || 'N/A'}</span>
+                                                <span class="drive-model">${escapeHtml(device.name ?? 'N/A')}</span>
                                                 <div class="drive-meta">
-                                                    <span class="drive-id">${device.class || 'N/A'}</span>
-                                                    <span class="drive-capacity">${device.vendor || 'N/A'}</span>
+                                                    <span class="drive-id">${escapeHtml(device.class ?? 'N/A')}</span>
+                                                    <span class="drive-capacity">${escapeHtml(device.vendor ?? 'N/A')}</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -263,15 +268,15 @@ export default class ServerDetails {
                         <div class="metric-values">
                             <div class="metric-item">
                                 <span class="metric-label">מקסימום</span>
-                                <span class="metric-value">${server.power?.max || 'N/A'}</span>
+                                <span class="metric-value">${escapeHtml(server.power?.max ?? 'N/A')}</span>
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">ממוצע</span>
-                                <span class="metric-value">${server.power?.avg || 'N/A'}</span>
+                                <span class="metric-value">${escapeHtml(server.power?.avg ?? 'N/A')}</span>
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">מינימום</span>
-                                <span class="metric-value">${server.power?.min || 'N/A'}</span>
+                                <span class="metric-value">${escapeHtml(server.power?.min ?? 'N/A')}</span>
                             </div>
                         </div>
                     </div>
@@ -283,15 +288,15 @@ export default class ServerDetails {
                         <div class="metric-values">
                             <div class="metric-item">
                                 <span class="metric-label">מקסימום</span>
-                                <span class="metric-value">${server.temperature?.max || 'N/A'}</span>
+                                <span class="metric-value">${escapeHtml(server.temperature?.max ?? 'N/A')}</span>
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">ממוצע</span>
-                                <span class="metric-value">${server.temperature?.avg || 'N/A'}</span>
+                                <span class="metric-value">${escapeHtml(server.temperature?.avg ?? 'N/A')}</span>
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">מינימום</span>
-                                <span class="metric-value">${server.temperature?.min || 'N/A'}</span>
+                                <span class="metric-value">${escapeHtml(server.temperature?.min ?? 'N/A')}</span>
                             </div>
                         </div>
                     </div>
@@ -301,16 +306,14 @@ export default class ServerDetails {
     }
 
     calculateTotalCores(server) {
-        const cpuCount = server.processors?.count || 0;
-        const coresPerCpu = server.processors?.cores_per_cpu || 0;
-        return cpuCount * coresPerCpu || 'N/A';
+        return server.processors?.total_cores ?? 'N/A';
     }
 
     static addStyles() {
         // Load external CSS file
         const link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = '/static/css/features/dashboard/components/server-details.css';
+        link.href = appUrl('static/css/features/dashboard/components/server-details.css');
         document.head.appendChild(link);
     }
-} 
+}

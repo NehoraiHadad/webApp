@@ -1,3 +1,4 @@
+import { summarize, displayMetric } from '../utils/Measurements.js';
 import { ChartContainer } from '../charts/components/ChartContainer.js';
 import { DataValidator } from '../charts/data/DataValidator.js';
 import { ColorSchemes } from '../charts/config/ColorSchemes.js';
@@ -349,18 +350,13 @@ export default class BasicAnalytics {
 
     updateSummaryCards(servers) {
         try {
-        const totalServers = servers.length;
-        const totalMemory = servers.reduce((sum, server) => 
-            sum + (server.memory?.total || 0), 0);
-        const totalCPUs = servers.reduce((sum, server) => 
-            sum + (server.processors?.count || 0), 0);
-        const avgPower = servers.reduce((sum, server) => 
-            sum + (server.power?.avg || 0), 0) / (servers.length || 1);
-
-            this.updateSummaryValue('totalServers', totalServers);
-            this.updateSummaryValue('totalMemory', `${Math.round(totalMemory)} GB`);
-            this.updateSummaryValue('totalCPUs', totalCPUs);
-            this.updateSummaryValue('avgPower', `${Math.round(avgPower)} W`);
+            const memory = summarize(servers.map(s => s.memory?.total));
+            const cpus = summarize(servers.map(s => s.processors?.count));
+            const power = summarize(servers.map(s => s.power?.avg));
+            this.updateSummaryValue('totalServers', servers.length);
+            this.updateSummaryValue('totalMemory', displayMetric(memory.total, ' GiB'));
+            this.updateSummaryValue('totalCPUs', displayMetric(cpus.total));
+            this.updateSummaryValue('avgPower', displayMetric(power.average, ' W') + ` (${power.count}/${servers.length})`);
         } catch (error) {
             console.error('Error updating summary cards:', error);
         }

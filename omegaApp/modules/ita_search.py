@@ -10,6 +10,7 @@ class SearchContract:
     limit: str = "returnItemLimit"
     offset: str | None = None
     maximum: int | None = None
+    version: str | None = None
 
     @classmethod
     def load(cls, filename):
@@ -52,8 +53,28 @@ class SearchContract:
             raise ValueError(
                 "Unsupported IT Advisor search limit in the exported specification"
             )
+        unknown_required = [
+            name
+            for name, param in query.items()
+            if param.get("required") and name not in {limit, "offset", "type", "q"}
+        ]
+        if unknown_required:
+            raise ValueError("Unsupported required IT Advisor search parameters")
+        for key in (limit, "offset"):
+            if key in query:
+                schema = query[key].get("schema", query[key])
+                if schema.get("type", "integer") != "integer" or (
+                    key == "offset" and schema.get("minimum", 0) > 0
+                ):
+                    raise ValueError("Unsupported IT Advisor pagination parameter")
         param = query[limit]
         maximum = param.get("schema", param).get("maximum")
         if maximum is not None and (type(maximum) is not int or maximum < 1):
             raise ValueError("Invalid maximum for IT Advisor search limit")
-        return cls(limit, "offset" if "offset" in query else None, maximum)
+        version = spec.get("info", {}).get("version")
+        return cls(
+            limit,
+            "offset" if "offset" in query else None,
+            maximum,
+            str(version)[:100] if version is not None else None,
+        )

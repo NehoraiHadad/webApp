@@ -8,7 +8,7 @@ import {
     setButtonSuccess, 
     setButtonError 
 } from './ui-utils.js';
-import { downloadAsCSV } from './data-manager.js';
+import { downloadAsCSV, loadData } from './data-manager.js';
 
 const { spinner } = elements;
 
@@ -46,6 +46,7 @@ async function handlePullAllPanels() {
         const data = await response.json();
         setButtonSuccess(button, originalText, 'הנתונים עודכנו!');
         showNotification(data.message, 'success');
+        await loadData();
     } catch (error) {
         setButtonError(button, originalText, 'שגיאה בעדכון');
         handleError(error, 'שגיאה בעדכון המידע');
@@ -75,26 +76,5 @@ export function handleDownload() {
     } catch (error) {
         setButtonError(btn, originalText, 'שגיאה בהורדה');
         handleError(error, 'שגיאה בהורדת הקובץ');
-    }
-}
-
-// Export check pull status for use in main
-export async function checkPullStatus() {
-    try {
-        const response = await fetch('pull-status', {
-            headers: {
-                'Accept': 'application/json'
-            }
-        });
-
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        const data = await response.json();
-        data.isUpdating ? showSpinner(spinner) : hideSpinner(spinner);
-    } catch (error) {
-        console.error('Error checking pull status:', error);
-        hideSpinner(spinner);
     }
 }

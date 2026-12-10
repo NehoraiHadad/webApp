@@ -44,31 +44,208 @@ def migrate_members(db):
     db.execute("ALTER TABLE migrated_members RENAME TO team_members")
 
 
+def add_columns(db, table, declarations):
+    existing = columns(db, table)
+    for name, declaration in declarations.items():
+        if name not in existing:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+
+
+def apply_statements(db, script):
+    statement = ""
+    for line in script.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            db.execute(statement)
+            statement = ""
+    if statement.strip():
+        raise sqlite3.OperationalError("Incomplete migration statement")
+
+
+def baseline(db, schema):
+    migrate_members(db)
+    if columns(db, "automations"):
+        add_columns(
+            db,
+            "automations",
+            {
+                "force_direct_upgrade": "INTEGER DEFAULT 0",
+                "intermediate_version": "TEXT DEFAULT ''",
+            },
+        )
+    apply_statements(db, schema)
+    db.execute("DELETE FROM workload_history")
+    db.execute("""
+        INSERT INTO workload_history(member_id, month, duty_count, last_duty_date)
+        SELECT member_id, substr(date, 1, 7), count(*), max(date)
+        FROM duty_assignments GROUP BY member_id, substr(date, 1, 7)
+    """)
+
+
+def integration_tracking(db, _schema):
+    add_columns(
+        db,
+        "automations",
+        {
+            "plan_json": "TEXT",
+            "plan_fingerprint": "TEXT",
+            "plan_expires_at": "INTEGER",
+            "approved_by": "TEXT",
+            "attempt": "INTEGER NOT NULL DEFAULT 0",
+            "phase": "TEXT",
+            "heartbeat_at": "INTEGER",
+            "maintenance_ack_by": "TEXT",
+        },
+    )
+    add_columns(
+        db,
+        "issues",
+        {
+            "jira_issue_id": "TEXT",
+            "jira_remote_updated": "TEXT",
+            "jira_synced_at": "TEXT",
+        },
+    )
+    add_columns(
+        db,
+        "jira_creations",
+        {
+            "state": "TEXT NOT NULL DEFAULT 'unknown'",
+            "error_code": "TEXT",
+            "retry_at": "INTEGER",
+            "updated_at": "TEXT",
+            "payload": "TEXT NOT NULL DEFAULT '{}'",
+        },
+    )
+    add_columns(
+        db,
+        "panels",
+        {
+            "capacity": "INTEGER CHECK (capacity >= 0)",
+            "raw_location": "TEXT",
+            "last_seen_at": "TEXT",
+            "inventory_missing": "INTEGER NOT NULL DEFAULT 0",
+            "inventory_scope": "TEXT",
+        },
+    )
+    add_columns(
+        db,
+        "panel_sync",
+        {
+            "expected": "TEXT NOT NULL DEFAULT '{}'",
+            "attempts": "INTEGER NOT NULL DEFAULT 0",
+            "next_attempt_at": "INTEGER NOT NULL DEFAULT 0",
+            "last_error": "TEXT",
+            "state": "TEXT NOT NULL DEFAULT 'pending'",
+        },
+    )
+    apply_statements(
+        db,
+        """
+        CREATE TABLE IF NOT EXISTS worker_heartbeats (
+            worker TEXT PRIMARY KEY, last_seen_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS automation_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            instance_id TEXT NOT NULL REFERENCES automations(instance_id),
+            attempt INTEGER NOT NULL DEFAULT 0,
+            phase TEXT NOT NULL,
+            message TEXT NOT NULL,
+            actor TEXT,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_automation_events_job
+            ON automation_events(instance_id, id);
+        CREATE INDEX IF NOT EXISTS idx_automations_status_created
+            ON automations(status, created_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_issues_jira_issue_id
+            ON issues(jira_issue_id) WHERE jira_issue_id IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS jira_backoff (
+            scope TEXT PRIMARY KEY, retry_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS jira_sync_checkpoints (
+            scope TEXT PRIMARY KEY, updated TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS jira_transitions (
+            issue_id INTEGER PRIMARY KEY REFERENCES issues(id),
+            request_id TEXT UNIQUE NOT NULL,
+            transition_id TEXT NOT NULL,
+            expected_updated TEXT NOT NULL,
+            target_status TEXT NOT NULL,
+            state TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS inventory_batch_items (
+            batch_id TEXT NOT NULL,
+            owner TEXT NOT NULL,
+            server_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            status TEXT NOT NULL,
+            result_json TEXT,
+            payload_json TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (batch_id, server_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_inventory_batch_owner
+            ON inventory_batch_items(owner, batch_id);
+        CREATE INDEX IF NOT EXISTS idx_inventory_batch_due
+            ON inventory_batch_items(status, created_at);
+        CREATE TABLE IF NOT EXISTS panel_generation (
+            id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO panel_generation(id, revision) VALUES (1, 0);
+        CREATE TABLE IF NOT EXISTS panel_import_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            finished_at TEXT, scope TEXT, coverage TEXT, asset_count INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_panel_sync_due
+            ON panel_sync(state, next_attempt_at);
+        CREATE TABLE IF NOT EXISTS roster_settings (
+            key TEXT PRIMARY KEY, value TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO roster_settings(key, value)
+            VALUES ('calendar_id', lower(hex(randomblob(16))));
+        CREATE TABLE IF NOT EXISTS chat_requests (
+            owner TEXT NOT NULL,
+            conversation TEXT NOT NULL,
+            request_id TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            response TEXT,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (owner, conversation, request_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_requests_created ON chat_requests(created_at);
+        CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at);
+    """,
+    )
+
+    for table in ("panels", "panel_sync"):
+        for action in ("insert", "update", "delete"):
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_generation_{action}
+                AFTER {action.upper()} ON {table}
+                BEGIN UPDATE panel_generation SET revision=revision+1 WHERE id=1; END""")
+
+
+MIGRATIONS = (baseline, integration_tracking)
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
 def apply_schema(db, schema):
     # SQLite requires foreign keys disabled outside the transaction for a table rebuild.
     db.execute("PRAGMA foreign_keys=OFF")
     try:
         db.execute("BEGIN IMMEDIATE")
-        migrate_members(db)
-        old = columns(db, "automations")
-        for name, declaration in (
-            ("force_direct_upgrade", "INTEGER DEFAULT 0"),
-            ("intermediate_version", "TEXT DEFAULT ''"),
+        installed = db.execute("PRAGMA user_version").fetchone()[0]
+        if not 0 <= installed <= SCHEMA_VERSION:
+            raise sqlite3.OperationalError(
+                f"Unsupported database schema version {installed}"
+            )
+        for version in range(installed + 1, SCHEMA_VERSION + 1):
+            MIGRATIONS[version - 1](db, schema)
+            db.execute(f"PRAGMA user_version={version}")
+        if (
+            installed < SCHEMA_VERSION
+            and db.execute("PRAGMA foreign_key_check").fetchone()
         ):
-            if old and name not in old:
-                db.execute(f"ALTER TABLE automations ADD COLUMN {name} {declaration}")
-        statement = ""
-        for line in schema.splitlines(keepends=True):
-            statement += line
-            if sqlite3.complete_statement(statement):
-                db.execute(statement)
-                statement = ""
-        # Legacy counters are retained for compatibility with reporting clients.
-        db.execute("DELETE FROM workload_history")
-        db.execute("""INSERT INTO workload_history(member_id,month,duty_count,last_duty_date)
-            SELECT member_id,substr(date,1,7),count(*),max(date)
-            FROM duty_assignments GROUP BY member_id,substr(date,1,7)""")
-        if db.execute("PRAGMA foreign_key_check").fetchone():
             raise sqlite3.IntegrityError("Repair orphaned records before upgrading")
         db.commit()
     except Exception:

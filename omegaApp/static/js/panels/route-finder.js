@@ -1,3 +1,4 @@
+import { escapeHtml } from '../features/dashboard/utils/DomUtils.js';
 import { elements } from './panels-main.js';
 import { showSpinner, hideSpinner, handleError, showNotification } from './ui-utils.js';
 
@@ -306,7 +307,7 @@ export class RouteFinder {
     }
 
     getSelectedInterface() {
-        const radioButtons = document.querySelectorAll('input[name="radio-interface"]');
+        const radioButtons = this.form.querySelectorAll('input[name="radio-interface"]');
         for (const rb of radioButtons) {
             if (rb.checked) {
                 return rb.value;
@@ -371,9 +372,9 @@ export class RouteFinder {
         const expandButton = document.getElementById('expand-form-button');
 
         // Get search parameters for display
-        const startRack = this.startRackSelect.value;
-        const endRack = this.endRackSelect.value;
-        const interfaceType = document.querySelector('input[name="radio-interface"]:checked').value;
+        const startRack = this.startRackSelect.selectedOptions[0].text;
+        const endRack = this.endRackSelect.selectedOptions[0].text;
+        const interfaceType = this.getSelectedInterface();
 
         // Handle case when no routes are found
         if (!routes.length) {
@@ -381,9 +382,9 @@ export class RouteFinder {
                 <div class="results-header">
                     <div class="results-info">
                         <div class="search-params">
-                            <span class="search-param">מקור: ${startRack}</span>
-                            <span class="search-param">יעד: ${endRack}</span>
-                            <span class="search-param">ממשק: ${interfaceType}</span>
+                            <span class="search-param">מקור: ${escapeHtml(startRack)}</span>
+                            <span class="search-param">יעד: ${escapeHtml(endRack)}</span>
+                            <span class="search-param">ממשק: ${escapeHtml(interfaceType)}</span>
                         </div>
                         <span class="count-badge count-empty">לא נמצאו מסלולים</span>
                     </div>
@@ -408,9 +409,9 @@ export class RouteFinder {
             <div class="results-header">
                 <div class="results-info">
                     <div class="search-params">
-                        <span class="search-param">מקור: ${startRack}</span>
-                        <span class="search-param">יעד: ${endRack}</span>
-                        <span class="search-param">ממשק: ${interfaceType}</span>
+                        <span class="search-param">מקור: ${escapeHtml(startRack)}</span>
+                        <span class="search-param">יעד: ${escapeHtml(endRack)}</span>
+                        <span class="search-param">ממשק: ${escapeHtml(interfaceType)}</span>
                     </div>
                     <span class="count-badge count-success">נמצאו ${routes.length} מסלולים אפשריים</span>
                 </div>
@@ -425,23 +426,19 @@ export class RouteFinder {
 
         // Generate HTML for each route
         const routesHTML = routes.map((route, index) => {
-            const uniqueSteps = route.length === 2 && route[0].panelId === route[1].panelId 
-                ? [route[0]] 
-                : route;
-
-            const steps = uniqueSteps.map(step => `
+            const steps = route.map(step => `
                 <div class="route-step">
                     <div class="step-details">
                         <div class="step-location">
                             <span class="step-label">מיקום:</span>
-                            <span class="location">${step.location}</span>
+                            <span class="location">${escapeHtml(step.location)}</span>
                         </div>
                         <div class="step-destination">
                             <span class="step-label">יעד:</span>
-                            <span class="destination">${step.destination || 'לא צוין'}</span>
+                            <span class="destination">${escapeHtml(step.destination || 'לא צוין')}</span>
                         </div>
                         <div class="step-interface">
-                            <span class="interface-type badge badge-${step.interfaceType.toLowerCase()}">${step.interfaceType}</span>
+                            <span class="interface-type badge badge-${escapeHtml(step.interfaceType.toLowerCase())}">${escapeHtml(step.interfaceType)}</span>
                         </div>
                     </div>
                 </div>
@@ -463,6 +460,17 @@ export class RouteFinder {
         // Add click handlers to routes
         const routeElements = this.resultsContainer.querySelectorAll('.route');
         routeElements.forEach((routeEl, index) => {
+            if (document.getElementById('panels-table').dataset.canReserve !== '1') {
+                routeEl.removeAttribute('role');
+                routeEl.removeAttribute('tabindex');
+                return;
+            }
+            routeEl.addEventListener('keydown', event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    routeEl.click();
+                }
+            });
             routeEl.addEventListener('click', () => this.handleRouteSelection(routes[index]));
         });
 
@@ -487,6 +495,8 @@ export class RouteFinder {
                 showNotification(pending.length ? 'הפורטים נשמרו. ממתין לסנכרון DCIM' : 'הפורטים נשמרו וסונכרנו', pending.length ? 'warning' : 'success');
                 
                 this.closeModal();
+                const { loadData } = await import('./data-manager.js');
+                await loadData();
             } catch (error) {
                 handleError(error, 'שגיאה בתפיסת הפורטים');
             } finally {
@@ -497,11 +507,6 @@ export class RouteFinder {
 
     showConfirmationModal(route, portsCount) {
         return new Promise((resolve) => {
-            // Filter unique panels by panelId
-            const uniquePanels = route.filter((step, index, self) => 
-                index === self.findIndex(s => s.panelId.split('_')[0] === step.panelId.split('_')[0])
-            );
-
             const modalHTML = `
                 <div class="confirmation-modal modal fade-in">
                     <div class="modal-content">
@@ -512,9 +517,9 @@ export class RouteFinder {
                         <div class="modal-body">
                             <p>האם ברצונך לתפוס ${portsCount} פורטים במסלול זה?</p>
                             <div class="route-summary">
-                                ${uniquePanels.map(step => `
+                                ${route.map(step => `
                                     <div class="summary-step">
-                                        <span class="step-location">${step.location}</span>
+                                        <span class="step-location">${escapeHtml(step.location)}</span>
                                         <span class="step-ports">${portsCount} פורטים</span>
                                     </div>
                                 `).join('<div class="summary-arrow">→</div>')}

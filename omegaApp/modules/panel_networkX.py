@@ -1,9 +1,9 @@
-from dataclasses import dataclass
-from typing import List, Tuple, Optional
-from enum import Enum
 import heapq
 import re
 from collections import defaultdict
+from dataclasses import dataclass
+from enum import Enum
+from typing import List, Optional, Tuple
 
 
 class InterfaceType(Enum):
@@ -49,6 +49,7 @@ class Panel:
     how_many_ports_remain: int
     classification: ClassificationType
     destination: str
+    revision: str = ""
 
     def is_available(self) -> bool:
         return self.how_many_ports_remain > 0 and self.status
@@ -70,26 +71,31 @@ class RouteConstraints:
         self.preferred_rooms = set(preferred_rooms) if preferred_rooms else None
 
 
+def neighbor_racks(destination):
+    adjacent = [(destination, 0)]
+    match = re.fullmatch(r"(.+?-C)(\d+)", destination, re.I)
+    if match:
+        prefix, digits = match.groups()
+        for distance in range(1, 5):
+            for sign in (-1, 1):
+                number = int(digits) + sign * distance
+                if number >= 0:
+                    adjacent.append((f"{prefix}{number:0{len(digits)}d}", distance))
+    return adjacent
+
+
 class DataCenterMap:
     def __init__(self):
         self.panels = {}
         self.racks = defaultdict(list)
 
     def add_panel(self, panel):
-        self.panels[panel.id] = panel
-        self.racks[panel.room, panel.location.rack].append(panel.id)
+        key = (panel.id, panel.destination)
+        self.panels[key] = panel
+        self.racks[panel.room, panel.location.rack].append(key)
 
     def neighbors(self, panel):
-        adjacent = [(panel.destination, 0)]
-        match = re.fullmatch(r"(.+?-C)(\d+)", panel.destination, re.I)
-        if match:
-            prefix, digits = match.groups()
-            for distance in range(1, 5):
-                for sign in (-1, 1):
-                    number = int(digits) + sign * distance
-                    if number >= 0:
-                        adjacent.append((f"{prefix}{number:0{len(digits)}d}", distance))
-        for rack, distance in adjacent:
+        for rack, distance in neighbor_racks(panel.destination):
             for neighbor in self.racks.get((panel.room, rack), ()):
                 yield neighbor, distance
 
@@ -119,7 +125,11 @@ class DataCenterMap:
                 and p.room not in constraints.preferred_rooms
             )
 
-        queue = [(0, preference(p), (p.id,)) for p in starters if eligible(p)]
+        queue = [
+            (0, preference(p), ((p.id, p.destination),))
+            for p in starters
+            if eligible(p)
+        ]
         heapq.heapify(queue)
         results = []
         examined = 0
@@ -132,15 +142,19 @@ class DataCenterMap:
                 continue
             if len(path) >= constraints.max_hops:
                 continue
+            physical_ids = {panel_id for panel_id, _ in path}
+            classifications = {self.panels[node].classification for node in path} - {
+                None
+            }
             for key, distance in self.neighbors(last):
                 p = self.panels[key]
                 if (
-                    key in path
+                    p.id in physical_ids
                     or not eligible(p)
                     or (
-                        last.classification
+                        classifications
                         and p.classification
-                        and last.classification != p.classification
+                        and p.classification not in classifications
                     )
                 ):
                     continue

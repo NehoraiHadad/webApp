@@ -1,0 +1,115 @@
+"""Parse deployment settings before constructing app services."""
+
+import json
+import os
+
+
+def env_json(name, default):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must contain valid JSON") from exc
+
+
+def env_bool(name, default=None):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    if value in {"1", "true", "yes"}:
+        return True
+    if value in {"0", "false", "no"}:
+        return False
+    raise ValueError(f"{name} must be true or false")
+
+
+def env_int(name, default, minimum, maximum):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer") from exc
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+def env_number(name, default, minimum, maximum):
+    value = os.getenv(name)
+    if value is None:
+        return default
+    number = float(value)
+    if not minimum <= number <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return number
+
+
+def deployment_options():
+    return {
+        "ACCOUNTS": env_json("OMEGA_ACCOUNTS", {}),
+        "TRUSTED_PROXY_HOPS": env_int("OMEGA_PROXY_HOPS", 0, 0, 8),
+        "TRUSTED_HOSTS": env_json("OMEGA_TRUSTED_HOSTS", None),
+        "LOG_FILE": os.getenv("OMEGA_LOG_FILE"),
+        "DCIM_INVENTORY_SCOPE": os.getenv("DCIM_INVENTORY_SCOPE", ""),
+        "DCIM_CONFIRMED_FULL_SCOPE": env_bool("DCIM_CONFIRMED_FULL_SCOPE", False),
+        "DCIM_PANEL_CAPACITY_PROPERTY": os.getenv("DCIM_PANEL_CAPACITY_PROPERTY"),
+        "DCIM_WRITE_ENABLED": env_bool("DCIM_WRITE_ENABLED"),
+        "UCS_WRITE_ENABLED": env_bool("UCS_WRITE_ENABLED"),
+        "UCS_COMPATIBILITY_RULES": env_json("UCS_COMPATIBILITY_RULES", []),
+        "UCS_PLAN_TTL_SECONDS": env_int("UCS_PLAN_TTL_SECONDS", 900, 1, 86400),
+        "UCS_CA_BUNDLE": os.getenv("UCS_CA_BUNDLE"),
+        "UCS_CONNECT_TIMEOUT": env_int("UCS_CONNECT_TIMEOUT", 4, 1, 60),
+        "UCS_READ_TIMEOUT": env_int("UCS_READ_TIMEOUT", 25, 1, 120),
+        "INVENTORY_DEFERRED_BATCHES": env_bool("INVENTORY_DEFERRED_BATCHES", False),
+        "POWER_PRICE_PER_KWH": env_number("POWER_PRICE_PER_KWH", 0.4, 0, 100),
+        "POWER_OVERHEAD_FACTOR": env_number("POWER_OVERHEAD_FACTOR", 1.7, 0, 100),
+        "JIRA_WRITE_ENABLED": env_bool("JIRA_WRITE_ENABLED"),
+        "JIRA_DEPLOYMENT": os.getenv("JIRA_DEPLOYMENT", "legacy"),
+        "JIRA_PROJECT_ID": os.getenv("JIRA_PROJECT_ID"),
+        "JIRA_ISSUE_TYPE_ID": os.getenv("JIRA_ISSUE_TYPE_ID"),
+        "JIRA_SERVICE_DESK_ID": os.getenv("JIRA_SERVICE_DESK_ID"),
+        "JIRA_REQUEST_TYPE_ID": os.getenv("JIRA_REQUEST_TYPE_ID"),
+        "JIRA_CORRELATION_FIELD": os.getenv("JIRA_CORRELATION_FIELD"),
+        "JIRA_REQUIRED_FIELDS": env_json("JIRA_REQUIRED_FIELDS", {}),
+        "JIRA_EPIC_MAP": env_json("JIRA_EPIC_MAP", {}),
+        "JIRA_EPIC_FIELD": os.getenv("JIRA_EPIC_FIELD"),
+        "JIRA_SERVER": os.getenv("JIRA_SERVER"),
+        "JIRA_EMAIL": os.getenv("JIRA_EMAIL"),
+        "JIRA_API_TOKEN": os.getenv("JIRA_API_TOKEN"),
+        "JIRA_CA": os.getenv("JIRA_CA") or True,
+        "JIRA_QUERY_TIMEZONE": os.getenv("JIRA_QUERY_TIMEZONE", "UTC"),
+        "JIRA_PRIORITY_OWNER": os.getenv("JIRA_PRIORITY_OWNER", "jira"),
+        "ROSTER_TZ": os.getenv("ROSTER_TZ", "Asia/Jerusalem"),
+        "ROSTER_SHIFT_START": os.getenv("ROSTER_SHIFT_START", "08:00"),
+        "ROSTER_SHIFT_END": os.getenv("ROSTER_SHIFT_END", "20:00"),
+        "ROSTER_CALENDAR_ID": os.getenv("ROSTER_CALENDAR_ID"),
+        "CHAT_TIMEOUT_SECONDS": env_int("CHAT_TIMEOUT_SECONDS", 45, 1, 180),
+        "CHAT_HISTORY_CHARS": env_int("CHAT_HISTORY_CHARS", 12000, 100, 100000),
+        "MODEL_MAX_TOKENS": env_int("MODEL_MAX_TOKENS", 1024, 1, 32000),
+    }
+
+
+def validate_platform_config(config):
+    accounts = config["ACCOUNTS"]
+    if not isinstance(accounts, dict) or any(
+        not isinstance(username, str)
+        or not isinstance(account, dict)
+        or account.get("role") not in {"reader", "operator", "admin"}
+        or ("capabilities" in account and not valid_list(account["capabilities"]))
+        for username, account in accounts.items()
+    ):
+        raise ValueError("ACCOUNTS must map usernames to valid roles and capabilities")
+    hosts = config.get("TRUSTED_HOSTS")
+    if hosts is not None and not valid_list(hosts):
+        raise ValueError("TRUSTED_HOSTS must be a list of hosts")
+
+
+def valid_list(value):
+    return isinstance(value, list) and all(
+        isinstance(item, str) and item.strip() for item in value
+    )

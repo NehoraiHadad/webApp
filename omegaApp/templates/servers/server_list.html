@@ -12,6 +12,11 @@
     </div>
 
     {% if servers %}
+    <form method="post" action="{{ url_for('powerConsumer.search') }}">
+        <input type="hidden" name="query" value="{{ search_query }}">
+        <input type="hidden" name="type" value="{{ search_type }}">
+        <button type="submit" class="btn">הצג אומדן עלויות חשמל</button>
+    </form>
     <div class="servers-carousel" data-total-servers="{{ servers|length if servers else 0 }}">
         {% for server_id, server in servers.items() %}
         <div class="server-card" data-server-index="{{ loop.index0 }}" {% if not loop.first %}style="display: none;"{% endif %}>

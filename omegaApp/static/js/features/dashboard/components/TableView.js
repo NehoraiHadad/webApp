@@ -1,3 +1,5 @@
+import { can } from '../../../core/http.js';
+import { escapeHtml } from '../utils/DomUtils.js';
 import { showNotification } from '../../../core/notifications.js';
 export default class TableView {
     constructor(container) {
@@ -9,6 +11,8 @@ export default class TableView {
     }
 
     show(servers) {
+        const visibleIps = new Set(servers.map(server => server.mgmt_ip));
+        this.selectedServers = new Set([...this.selectedServers].filter(ip => visibleIps.has(ip)));
         this.lastServers = servers;
         this.container.classList.remove('hidden');
         this.render(servers);
@@ -47,7 +51,7 @@ export default class TableView {
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>
                     </svg>
-                    רענן סטטוס DCIM
+                    <span class="analyze-label">השווה את כל השרתים ל־DCIM</span>
                 </button>
                 <div class="floating-action-button ${this.selectedServers.size === 0 ? 'hidden' : ''}" id="updateDcimBtn">
                     <span class="selected-count">${this.selectedServers.size} נבחרו</span>
@@ -62,37 +66,38 @@ export default class TableView {
         `;
 
         this.setupEventListeners();
+        this.updateSelectionControls();
     }
 
     renderServerRow(server) {
         return `
-            <tr data-mgmt-ip="${server.mgmt_ip}" class="${this.isLoading ? 'loading' : ''}">
+            <tr data-mgmt-ip="${escapeHtml(server.mgmt_ip)}" class="${this.isLoading ? 'loading' : ''}">
                 <td>
                     <input type="checkbox" class="server-select" 
-                           data-mgmt-ip="${server.mgmt_ip}"
+                           data-mgmt-ip="${escapeHtml(server.mgmt_ip)}"
                            ${this.selectedServers.has(server.mgmt_ip) ? 'checked' : ''}
                            ${this.isLoading ? 'disabled' : ''}>
                 </td>
-                <td>${server.hostname || 'N/A'}</td>
-                <td>${server.mgmt_ip || 'N/A'}</td>
-                <td>${server.vendor || 'N/A'}</td>
-                <td>${server.model || 'N/A'}</td>
-                <td>${server.location?.data_center || 'N/A'}</td>
+                <td>${escapeHtml(server.hostname ?? 'N/A')}</td>
+                <td>${escapeHtml(server.mgmt_ip ?? 'N/A')}</td>
+                <td>${escapeHtml(server.vendor ?? 'N/A')}</td>
+                <td>${escapeHtml(server.model ?? 'N/A')}</td>
+                <td>${escapeHtml(server.location?.data_center ?? 'N/A')}</td>
                 <td>
                     <div class="specs-cell">
-                        <span class="specs-primary">${server.memory?.total || 'N/A'} GB</span>
+                        <span class="specs-primary">${escapeHtml(server.memory?.total ?? 'N/A')} GiB</span>
                     </div>
                 </td>
                 <td>
                     <div class="specs-cell">
-                        <span class="specs-primary">${server.processors?.count || 'N/A'} CPU</span>
-                        <span class="specs-secondary">${server.processors?.total_cores || 'N/A'} ליבות</span>
+                        <span class="specs-primary">${escapeHtml(server.processors?.count ?? 'N/A')} CPU</span>
+                        <span class="specs-secondary">${escapeHtml(server.processors?.total_cores ?? 'N/A')} ליבות</span>
                     </div>
                 </td>
                 <td>
                     <div class="power-cell">
-                        <span class="power-value">${server.power?.avg || 'N/A'}W</span>
-                        <span class="power-range">${server.power?.min || 'N/A'}-${server.power?.max || 'N/A'}W</span>
+                        <span class="power-value">${server.power?.avg == null ? 'אין מדידה' : escapeHtml(server.power.avg) + 'W'}</span>
+                        <span class="power-range">${escapeHtml(server.power?.min ?? 'N/A')}-${escapeHtml(server.power?.max ?? 'N/A')}W</span>
                     </div>
                 </td>
                 <td>
@@ -115,16 +120,22 @@ export default class TableView {
             'not_found': 'לא נמצא',
             'found_with_differences': 'נמצאו פערים',
             'found_match': 'תואם',
-            'error': 'שגיאה'
+            'error': 'שגיאה',
+            'unknown': 'התוצאה דורשת אימות',
+            'not_analyzed': 'טרם נבדק',
+            'not_available': 'DCIM אינו זמין'
         };
 
-        const status = server.dcim_status || 'not_found';
-        const statusClass = statusClasses[status] || '';
-        const text = statusText[status] || status;
+        const status = server.dcim_status || 'not_analyzed';
+        const statusClass = Object.hasOwn(statusClasses, status) ? statusClasses[status] : '';
+        const text = Object.hasOwn(statusText, status) ? statusText[status] : 'לא ידוע';
 
         return `
             <div class="dcim-status ${statusClass} ${this.isLoading ? 'loading' : ''}">
                 <span class="status-text">${text}</span>
+                ${server.dcim_error ? '<span class="dcim-message">' + escapeHtml(server.dcim_error) + '</span>' : ''}
+                ${server.dcim_candidates?.length ? '<ul>' + server.dcim_candidates.map(asset =>
+                    '<li>' + escapeHtml(asset.name || asset.id) + ' (' + escapeHtml(asset.id) + ')</li>').join('') + '</ul>' : ''}
                 ${status === 'found_with_differences' && !this.isLoading && server.dcim_differences?.length > 0 ? 
                     '<button class="btn-show-differences">הצג פערים</button>' : 
                     ''}
@@ -137,15 +148,15 @@ export default class TableView {
 
         const differences = server.dcim_differences.map(diff => `
             <div class="difference-item">
-                <span class="difference-field">${diff.label || diff.field}:</span>
-                <span class="server-value">${diff.server_value}</span>
+                <span class="difference-field">${escapeHtml(diff.label || diff.field)}:</span>
+                <span class="server-value">${escapeHtml(diff.server_value)}</span>
                 <span class="separator">→</span>
-                <span class="dcim-value">${diff.dcim_value}</span>
+                <span class="dcim-value">${escapeHtml(diff.dcim_value)}</span>
             </div>
         `).join('');
 
         return `
-            <tr class="differences-row hidden" data-mgmt-ip="${server.mgmt_ip}">
+            <tr class="differences-row hidden" data-mgmt-ip="${escapeHtml(server.mgmt_ip)}">
                 <td colspan="10">
                     <div class="differences-container">
                         <h4>פערים מול DCIM:</h4>
@@ -172,19 +183,7 @@ export default class TableView {
                     }
                 });
 
-                // עדכון הכפתור הצף
-                const updateButton = this.container.querySelector('.floating-action-button');
-                if (updateButton) {
-                    if (this.selectedServers.size > 0) {
-                        updateButton.classList.remove('hidden');
-                        const countElement = updateButton.querySelector('.selected-count');
-                        if (countElement) {
-                            countElement.textContent = `${this.selectedServers.size} נבחרו`;
-                        }
-                    } else {
-                        updateButton.classList.add('hidden');
-                    }
-                }
+                this.updateSelectionControls();
             });
         }
 
@@ -202,9 +201,8 @@ export default class TableView {
         diffButtons.forEach(button => {
             button.addEventListener('click', (e) => {
                 const row = e.target.closest('tr');
-                const mgmtIp = row.dataset.mgmtIp;
-                const diffRow = this.container.querySelector(`.differences-row[data-mgmt-ip="${mgmtIp}"]`);
-                diffRow?.classList.toggle('hidden');
+                const differences = row.nextElementSibling;
+                if (differences?.classList.contains('differences-row')) differences.classList.toggle('hidden');
             });
         });
 
@@ -222,8 +220,8 @@ export default class TableView {
             if (!this.isLoading) {
                 try {
                     this.setLoading(true);
-                    // Call the analyze endpoint for all servers
-                    await this.onUpdateDCIM({ analyze_all: true });
+                    const selected = [...this.selectedServers];
+                    await this.onUpdateDCIM(selected.length ? {mgmt_ips: selected} : {analyze_all: true});
                 } finally {
                     this.setLoading(false);
                 }
@@ -238,67 +236,34 @@ export default class TableView {
             this.selectedServers.delete(mgmtIp);
         }
         
-        // עדכון הצגת הכפתור הצף
-        const updateButton = this.container.querySelector('.floating-action-button');
-        if (updateButton) {
-            if (this.selectedServers.size > 0) {
-                updateButton.classList.remove('hidden');
-                const countElement = updateButton.querySelector('.selected-count');
-                if (countElement) {
-                    countElement.textContent = `${this.selectedServers.size} נבחרו`;
-                }
-            } else {
-                updateButton.classList.add('hidden');
-            }
-        }
+        this.updateSelectionControls();
+    }
 
-        // עדכון מצב ה-select all checkbox
-        const selectAllCheckbox = this.container.querySelector('#selectAllServers');
-        if (selectAllCheckbox) {
-            const allCheckboxes = this.container.querySelectorAll('.server-select');
-            const allChecked = Array.from(allCheckboxes).every(cb => cb.checked);
-            selectAllCheckbox.checked = allChecked;
-        }
+    updateSelectionControls() {
+        const count = this.selectedServers.size;
+        const writable = can('dcim.asset_write');
+        this.container.querySelector('.btn-refresh-dcim').hidden = !can('dcim.search');
+        this.container.querySelector('.analyze-label').textContent = count ?
+            'השווה את השרתים שנבחרו ל־DCIM' : 'השווה את כל השרתים ל־DCIM';
+        this.container.querySelector('.floating-action-buttons').classList.toggle('single-button', count === 0);
+        this.container.querySelector('#updateDcimBtn').classList.toggle('hidden', count === 0 || !writable);
+        this.container.querySelector('.selected-count').textContent = count + ' נבחרו';
+        const selectAll = this.container.querySelector('#selectAllServers');
+        const total = this.lastServers?.length || 0;
+        selectAll.checked = count > 0 && count === total;
+        selectAll.indeterminate = count > 0 && count < total;
     }
 
     getSelectedUpdates() {
-        const selectedServersArray = Array.from(this.selectedServers);
-        console.log('Selected Servers:', selectedServersArray);
-        
-        if (selectedServersArray.length === 0) {
-            throw new Error('לא נבחרו שרתים לעדכון');
+        const updates = Object.create(null);
+        for (const server of this.lastServers || []) {
+            if (!this.selectedServers.has(server.mgmt_ip)) continue;
+            const fields = (server.dcim_differences || [])
+                .filter(diff => diff.field && diff.server_value != null)
+                .map(diff => diff.field);
+            if (fields.length) updates[server.mgmt_ip] = [...new Set(fields)];
         }
-
-        const updates = {
-            updates: {}
-        };
-        
-        let serversWithDifferences = 0;
-        let serversWithoutDifferences = 0;
-        
-        selectedServersArray.forEach(mgmtIp => {
-            const server = this.lastServers.find(s => s.mgmt_ip === mgmtIp);
-            if (server) {
-                if (server.dcim_differences?.length > 0) {
-                    updates.updates[mgmtIp] = server.dcim_differences.map(diff => diff.field);
-                    serversWithDifferences++;
-                } else {
-                    // Include server even if it has no differences
-
-                    serversWithoutDifferences++;
-                }
-            }
-        });
-        
-        // Add metadata about the update
-        updates.metadata = {
-            totalServers: selectedServersArray.length,
-            serversWithDifferences,
-            serversWithoutDifferences
-        };
-        
-        console.log('Final updates object:', updates);
-        return updates;
+        return { updates };
     }
 
     setUpdateDCIMHandler(handler) {
@@ -316,20 +281,10 @@ export default class TableView {
         try {
             this.setLoading(true);
             
-            // Get update statistics
-            const stats = updates.metadata;
-            if (stats.serversWithDifferences === 0) {
+            if (!Object.keys(updates.updates).length) {
                 showNotification('info', 'לא נמצאו פערים לעדכון בשרתים שנבחרו');
                 return;
             }
-            
-            // Show initial notification
-            if (stats.serversWithoutDifferences > 0) {
-                showNotification('info', `נשלח עדכון ל-${stats.serversWithDifferences} שרתים עם פערים. ${stats.serversWithoutDifferences} שרתים ללא פערים.`);
-            } else {
-                showNotification('info', `נשלח עדכון ל-${stats.serversWithDifferences} שרתים.`);
-            }
-            
             await this.onUpdateDCIM?.(updates);
         } catch (error) {
             showNotification('error', error.message);

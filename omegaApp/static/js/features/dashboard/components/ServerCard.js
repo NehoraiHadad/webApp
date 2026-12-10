@@ -1,16 +1,12 @@
+import { escapeHtml } from '../utils/DomUtils.js';
 import ServerDetails from './ServerDetails.js';
 
 export default class ServerCard {
-    static serverDetails = null;
 
     constructor(server, onServerClick) {
         this.server = server;
         this.onServerClick = onServerClick;
         
-        // Initialize ServerDetails only once
-        if (!ServerCard.serverDetails) {
-            ServerCard.serverDetails = new ServerDetails();
-        }
     }
 
     render() {
@@ -21,7 +17,6 @@ export default class ServerCard {
         
         // Add click handler
         card.addEventListener('click', () => {
-            ServerCard.serverDetails.show(this.server);
             if (this.onServerClick) {
                 this.onServerClick(this.server);
             }
@@ -42,39 +37,39 @@ export default class ServerCard {
     createCardContent() {
         return `
             <div class="server-card-header">
-                <h3 class="server-card-title">${this.server.hostname || 'Unknown'}</h3>
-                <div class="server-card-ip">${this.server.mgmt_ip}</div>
+                <h3 class="server-card-title">${escapeHtml(this.server.hostname || 'Unknown')}</h3>
+                <div class="server-card-ip">${escapeHtml(this.server.mgmt_ip)}</div>
             </div>
             <div class="server-card-content">
                 <div class="server-info-row">
                     <div class="server-info-col">
                         <div class="info-label">דגם</div>
-                        <div class="info-value">${this.formatModel(this.server.model)}</div>
+                        <div class="info-value">${escapeHtml(this.formatModel(this.server.model))}</div>
                     </div>
                     <div class="server-info-col">
                         <div class="info-label">מיקום</div>
-                        <div class="info-value">${this.server.location?.data_center || 'N/A'}</div>
+                        <div class="info-value">${escapeHtml(this.server.location?.data_center ?? 'N/A')}</div>
                     </div>
                 </div>
                 <div class="server-info-row">
                     <div class="server-info-col">
                         <div class="info-label">זיכרון</div>
-                        <div class="info-value">${this.formatMemory(this.server.memory?.total)}</div>
+                        <div class="info-value">${escapeHtml(this.formatMemory(this.server.memory?.total))}</div>
                     </div>
                     <div class="server-info-col">
                         <div class="info-label">מעבדים</div>
-                        <div class="info-value">${this.server.processors?.count || 'N/A'}</div>
+                        <div class="info-value">${escapeHtml(this.server.processors?.count ?? 'N/A')}</div>
                     </div>
                 </div>
             </div>
             <div class="server-status">
                 <div class="status-item consumption">
                     <span class="status-label">צריכה</span>
-                    <span class="status-value">${this.formatPower(this.server.power?.avg)}</span>
+                    <span class="status-value">${escapeHtml(this.formatPower(this.server.power?.avg))}</span>
                 </div>
                 <div class="status-item temperature ${this.getTemperatureClass(this.server.temperature?.avg)}">
                     <span class="status-label">טמפרטורה</span>
-                    <span class="status-value">${this.formatTemperature(this.server.temperature?.avg)}</span>
+                    <span class="status-value">${escapeHtml(this.formatTemperature(this.server.temperature?.avg))}</span>
                 </div>
             </div>
         `;
@@ -82,26 +77,26 @@ export default class ServerCard {
 
     formatModel(model) {
         if (!model) return 'N/A';
-        return model.replace('ProLiant ', '').replace('PowerEdge ', '');
+        return String(model).replace('ProLiant ', '').replace('PowerEdge ', '');
     }
 
     formatMemory(memory) {
-        if (!memory) return 'N/A';
+        if (memory == null) return 'N/A';
         return `GiB ${memory}`;
     }
 
     formatTemperature(temp) {
-        if (!temp) return 'N/A';
+        if (temp == null) return 'אין מדידה';
         return `${temp}°C`;
     }
 
     formatPower(power) {
-        if (!power) return 'N/A';
+        if (power == null) return 'אין מדידה';
         return `${power}W`;
     }
 
     getTemperatureClass(temp) {
-        if (!temp) return '';
+        if (!Number.isFinite(temp)) return '';
         if (temp >= 35) return 'danger';
         if (temp >= 30) return 'warning';
         return 'normal';
@@ -114,4 +109,4 @@ export default class ServerCard {
         // Initialize ServerDetails styles
         ServerDetails.addStyles();
     }
-} 
+}

@@ -16,7 +16,7 @@ export const elements = {
     portsStatusBtn: document.querySelector('.ports-status-btn')
 };
 
-const statistics = new PanelStatistics();
+new PanelStatistics();
 
 async function loadRooms() {
     try {
@@ -82,7 +82,7 @@ async function loadRooms() {
         }
 
         // Fallback: Load rooms without translation in case of API error
-        loadDefaultRooms();
+        await loadDefaultRooms();
     }
 }
 
@@ -160,7 +160,8 @@ export async function initializeApp() {
         await loadRooms();
 
         // Initialize remaining application functionality
-        initializeEventListeners();
+        const { loadData } = await import('./data-manager.js');
+        await loadData();
 
     } catch (error) {
         handleError(error, 'שגיאה באתחול המערכת');
@@ -199,57 +200,4 @@ function updateTableScrollShadow() {
             wrapper.classList.remove('is-scrollable');
         }
     });
-}
-
-// Initialize all event listeners for the application
-function initializeEventListeners() {
-    // Add required event listeners
-    const filterForm = document.getElementById('filter-form');
-    filterForm?.addEventListener('submit', handleFilterSubmit);
-
-    const roomSelect = document.getElementById('room-select');
-    roomSelect?.addEventListener('change', handleRoomChange);
-
-    elements.portsStatusBtn.addEventListener('click', async () => {
-        elements.portsStatusModal.style.display = 'block';
-        try {
-            // Load ports status data
-            await loadPortsStatus();
-            // Load statistics if on statistics tab
-            const statisticsTab = document.querySelector('.tab-button[data-tab="statistics"]');
-            if (statisticsTab.classList.contains('active')) {
-                await statistics.updateStatisticsDisplay();
-            }
-        } catch (error) {
-            handleError(error, 'שגיאה בטעינת הנתונים');
-        }
-    });
-
-    // Close modal when clicking on X or outside
-    const closeButtons = document.querySelectorAll('.modal-close');
-    closeButtons.forEach(button => {
-        button.addEventListener('click', () => {
-            button.closest('.modal').style.display = 'none';
-        });
-    });
-
-    window.addEventListener('click', (event) => {
-        if (event.target.classList.contains('modal')) {
-            event.target.style.display = 'none';
-        }
-    });
-}
-
-// Handle form submission for filtering
-function handleFilterSubmit(event) {
-    // Filter handling logic
-}
-
-// Handle room selection changes
-function handleRoomChange(event) {
-    // Room change handling logic
-}
-
-async function loadPortsStatus() {
-    // Your existing ports status loading code
 }

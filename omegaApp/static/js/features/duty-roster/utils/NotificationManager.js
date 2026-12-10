@@ -10,6 +10,7 @@ export class NotificationManager {
 
         const notification = document.createElement('div');
         notification.className = `notification ${type}`;
+        notification.setAttribute('role', ['error', 'warning'].includes(type) ? 'alert' : 'status');
         notification.textContent = message;
         
         container.appendChild(notification);

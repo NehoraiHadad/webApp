@@ -1,12 +1,17 @@
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
+from heapq import merge
 from pathlib import Path
+import re
 
 from flask import Blueprint, abort, jsonify, render_template, request
+
 from ..logger_manager import LoggerManager
-from ..roster_service import bounded_int, parse_date
 
 log_viewer = Blueprint("log_viewer", __name__)
+LOG_HEADER = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})(?:[ T]([\d:,.]+))? - [^\n]+? - ([A-Z]+) - "
+)
 
 
 def newest_lines(path, block_size=65536):
@@ -27,56 +32,112 @@ def newest_lines(path, block_size=65536):
             yield remainder.decode("utf-8", "replace") + "\n"
 
 
+def newest_events(path, first, last, keyword, severities):
+    trailing = []
+    try:
+        for line in newest_lines(path):
+            header = LOG_HEADER.match(line)
+            if not header:
+                trailing.append(line)
+                continue
+            day, time, level = header.groups()
+            event = line + "".join(reversed(trailing))
+            trailing.clear()
+            if first and day < first:
+                return
+            if (not last or day <= last) and (not severities or level in severities):
+                if keyword in event.casefold():
+                    yield (day, time or ""), event
+    except FileNotFoundError:
+        # A rotation can remove a path between discovery and reading.
+        return
+
+
+def log_paths(archived):
+    active = Path(LoggerManager().log_file)
+    files = [active, *active.parent.glob(f"{active.stem}.[0-9]*{active.suffix}")]
+    if archived:
+        files += list(active.parent.glob(f"{active.name}.????-??-??"))
+        files += list(
+            active.parent.glob(f"{active.stem}.[0-9]*{active.suffix}.????-??-??")
+        )
+    return {path for path in files if path.is_file()}
+
+
 def lines(paths, limit, first=None, last=None, keyword="", severities=()):
     selected = []
-    for path in reversed(paths):
-        if not path.is_file():
-            continue
-        for line in newest_lines(path):
-            if first and not first <= line[:10] <= last:
-                continue
-            if keyword.casefold() not in line.casefold():
-                continue
-            if severities and not any(f" - {level} - " in line for level in severities):
-                continue
-            selected.append(line)
+    sources = [
+        newest_events(path, first, last, keyword.casefold(), severities)
+        for path in paths
+    ]
+    try:
+        for _, event in merge(*sources, key=lambda item: item[0], reverse=True):
+            selected.append(event)
             if len(selected) == limit:
-                return selected[::-1]
+                break
+    finally:
+        for source in sources:
+            source.close()
     return selected[::-1]
+
+
+def line_limit():
+    limit = request.args.get("lineCount", 1000, type=int)
+    if not 1 <= limit <= 10000 or (
+        "lineCount" in request.args and str(limit) != request.args["lineCount"]
+    ):
+        abort(400, "יש להזין מגבלה בין 1 ל־10000")
+    return limit
+
+
+def date_value(value):
+    try:
+        day = datetime.strptime(value, "%Y-%m-%d").date()
+        if day.isoformat() == value:
+            return day
+    except ValueError:
+        pass
+    abort(400, "תאריך צריך להיות בתבנית YYYY-MM-DD")
+
+
+def utc_day():
+    return datetime.now(timezone.utc).date()
 
 
 @log_viewer.get("/logs")
 def view_logs():
-    return render_template("log_viewer.html")
+    today = utc_day()
+    return render_template(
+        "log_viewer.html",
+        log_today=today.isoformat(),
+        log_start=(today - timedelta(days=7)).isoformat(),
+    )
 
 
 @log_viewer.get("/api/logs/initial")
-@log_viewer.get("/api/logs/today")
+@log_viewer.get("/api/logs/today", endpoint="today_logs")
 def recent():
-    today = date.today().isoformat() if request.path.endswith("/today") else None
-    limit = bounded_int(request.args.get("lineCount", 1000), 10000)
-    return jsonify(logs=lines([Path(LoggerManager().log_file)], limit, today, today))
+    today = utc_day().isoformat() if request.path.endswith("/today") else None
+    return jsonify(logs=lines(log_paths(archived=False), line_limit(), today, today))
 
 
 @log_viewer.get("/api/logs/search")
 def search_logs():
-    today = date.today()
-    first = parse_date(
+    today = utc_day()
+    first = date_value(
         request.args.get("start_date") or (today - timedelta(days=7)).isoformat()
     )
-    last = parse_date(request.args.get("end_date") or today.isoformat())
+    last = date_value(request.args.get("end_date") or today.isoformat())
     if not 0 <= (last - first).days <= 366:
-        abort(400, "Invalid log date range")
-    active = Path(LoggerManager().log_file)
-    paths = sorted(active.parent.glob(active.name + ".????-??-??")) + [active]
+        abort(400, "טווח תאריכים לא תקין")
     result = defaultdict(list)
-    for line in lines(
-        paths,
-        bounded_int(request.args.get("lineCount", 1000), 10000),
+    for event in lines(
+        log_paths(archived=True),
+        line_limit(),
         first.isoformat(),
         last.isoformat(),
         request.args.get("keyword", ""),
-        list(filter(None, request.args.get("severities", "").split(","))),
+        set(filter(None, request.args.get("severities", "").split(","))),
     ):
-        result[line[:10]].append(line)
+        result[event[:10]].append(event)
     return jsonify(success=True, results=result)

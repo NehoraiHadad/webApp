@@ -1,6 +1,7 @@
 from typing import Dict, List, Optional
 from enum import Enum
 from ..logger_manager import LoggerManager
+from .dcim_client import AmbiguousAsset
 
 logger = LoggerManager().get_logger()
 
@@ -66,6 +67,14 @@ class DCIMAnalyzer:
                 "dcim_data": dcim_server,
             }
 
+        except AmbiguousAsset as exc:
+            return {
+                "status": "error",
+                "error": str(exc),
+                "candidates": exc.candidates,
+                "differences": [],
+                "dcim_data": None,
+            }
         except Exception as e:
             logger.error(f"Error analyzing server against DCIM: {str(e)}")
             return {
@@ -96,7 +105,7 @@ class DCIMAnalyzer:
                 )
             ]
             if len(matches) > 1:
-                raise ValueError("Ambiguous DCIM identity")
+                raise AmbiguousAsset(matches)
             if matches:
                 details = self.dcim_client.get_asset_details(matches[0]["id"])
                 expected = str(server_data.get("serial") or "").casefold()
@@ -177,6 +186,8 @@ class DCIMAnalyzer:
             else:
                 return {"status": "no_updates", "message": "No valid fields to update"}
 
+        except AmbiguousAsset as exc:
+            return {"status": "error", "error": str(exc), "candidates": exc.candidates}
         except Exception as e:
             logger.error(f"Error updating DCIM: {str(e)}")
             return {"status": "error", "error": str(e)}

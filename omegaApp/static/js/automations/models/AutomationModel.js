@@ -29,12 +29,14 @@ export class AutomationModel {
     get statusText() {
         switch(this.status) {
             case 'running':
-                return 'בתהליך';
+                return this.phase === 'awaiting_ack' ? 'ממתין לאישור אתחול' : 'בתהליך';
             case 'completed':
                 return 'הושלם';
             case 'failed':
                 return 'נכשל';
+            case 'review_required': return 'נדרשת בדיקת תכנית';
             case 'recovery_required': return 'נדרשת בדיקת מפעיל';
+            case 'stopped': return 'נעצר';
             case 'stopping': return 'התקבלה בקשת עצירה';
             case 'draft': return 'ממתין לאישור';
             case 'queued': return 'בתור';
@@ -45,7 +47,11 @@ export class AutomationModel {
         }
     }
 
+    get holdsServer() {
+        return ['queued', 'running', 'stopping', 'recovery_required'].includes(this.status);
+    }
+
     get isActive() {
-        return ['draft', 'queued', 'running', 'pending', 'stopping'].includes(this.status);
+        return this.holdsServer || ['draft', 'pending', 'review_required'].includes(this.status);
     }
 }

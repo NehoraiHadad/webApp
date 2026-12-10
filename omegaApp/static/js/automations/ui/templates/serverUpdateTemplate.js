@@ -1,6 +1,5 @@
 export function getServerUpdateFormHTML() {
     return `
-    <div> יש לשים לב שהשרת מוגדר כ <strong>global defualt</strong> בטמפליט. אחרת יבוצע שינמוך  אוטומאטי בסיום התהליך. בנוסף יש לוודא תמיכה של ה<strong>FIים</strong> בגרסה. </div>
         <div class="server-update-form">
             <div class="form-group">
                 <div class="version-selector">
@@ -45,23 +44,15 @@ export function getServerUpdateFormHTML() {
                         <li><strong>סריאל:</strong> <span id="serial"></span></li>
                         <li><strong>מיקום:</strong> <span id="location"></span></li>
                         <li>
-                            <strong>גרסה קיימת:</strong> <div id="note_2_version"></div> <span id="existing_version"></span>
+                            <strong>גרסה קיימת:</strong> <span id="existing_version"></span>
                         </li>
                     </ul>
                 </div>
                 
-                <div id="intermediate_version_container" class="hidden">
-                    <!-- Container for intermediate version selection will be populated dynamically -->
-                </div>
-
-                <div id="force_direct_upgrade_container" class="hidden">
-                    <!-- Container for force direct upgrade option will be populated dynamically -->
-                </div>
-                
                 <div class="confirmation">
-                    <p>לעדכן את השרת לגרסה <span id="selected_version" class="version-highlight"></span>?</p>
+                    <p>תכנית לשדרוג השרת לגרסה <span id="selected_version" class="version-highlight"></span></p>
                     <button type="button" class="btn-primary btn" id="fw-update-button">
-                        <span>אישור</span>
+                        <span>בדיקת תכנית</span>
                     </button>
                 </div>
             </div>

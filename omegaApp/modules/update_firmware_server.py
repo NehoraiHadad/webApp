@@ -1,48 +1,50 @@
-from omegaApp.logger_manager import LoggerManager
-from omegaApp.db import get_db
-from contextlib import contextmanager
-import re
-import time
 import asyncio
+import time
+from contextlib import contextmanager
 
 from flask import current_app
 
-from ucscsdk.ucschandle import UcscHandle
-from ucscsdk.ucscexception import UcscException
+from omegaApp.automation_journal import heartbeat, record_event
+from omegaApp.db import get_db
+from omegaApp.logger_manager import LoggerManager
+from omegaApp.security import require_integration_write
 
+from .ucs_plan import (
+    ReviewRequired,
+    build_plan,
+    component_readings,
+    fingerprint,
+    get_firmware_version,
+    server_matches,
+    verify_health,
+)
+from .ucs_transport import VerifiedUcscHandle
 
 logger = LoggerManager().get_logger()
 
 
+def make_handle(hostname, username, password):
+    factory = current_app.config.get("UCS_HANDLE_FACTORY")
+    if factory is None and current_app.config.get("USE_FIXTURES"):
+        raise ReviewRequired(
+            "Fixture inventory has no configured UCS upgrade simulator"
+        )
+    return (factory or VerifiedUcscHandle)(hostname, username, password)
+
+
 @contextmanager
 def inventory_handle():
-    handle = UcscHandle(
+    handle = make_handle(
         current_app.config["IP_CENTRAL"],
         current_app.config["USER_NAME_CENTRAL"],
         current_app.config["PASSWORD_CENTRAL"],
     )
-    handle.login()
+    if not handle.login():
+        raise ConnectionError("UCS login failed")
     try:
         yield handle
     finally:
         handle.logout()
-
-
-def server_matches(handle, criteria, query):
-    if not isinstance(query, str) or not re.fullmatch(r"[\w. /:-]{1,160}", query):
-        raise ValueError("Invalid server identifier")
-    if criteria == "name":
-        filter_str = rf'(usr_lbl, ".*\b{re.escape(query)}\b$", type="re")'
-    else:
-        field = {"serial_number": "serial", "location": "name"}[criteria]
-        filter_str = f'({field},"{query}", type="eq")'
-    for kind in ("ComputeRackUnit", "ComputeBlade"):
-        for server in handle.query_classid(kind, filter_str=filter_str) or ():
-            if (
-                criteria == "name"
-                or getattr(server, field, "").casefold() == query.casefold()
-            ):
-                yield kind, server
 
 
 def lookup_server(criteria, query):
@@ -59,7 +61,7 @@ def lookup_server(criteria, query):
             ls_dn=server.assigned_to_dn,
             id=server.server_id if kind == "ComputeBlade" else server.id,
             version=get_firmware_version(handle, server.dn),
-            domain=get_domain_name(handle, server.assigned_to_dn, server.dn),
+            domain=get_domain_name(handle, server.assigned_to_dn),
         )
         return {
             "status": "success",
@@ -68,36 +70,9 @@ def lookup_server(criteria, query):
         }
 
 
-def get_firmware_version(handle, server_dn):
-    # Retrieve associated firmware running details
-    rows = handle.query_children(in_dn=server_dn, class_id="FirmwareStatus") or []
-    fw_details = rows[0] if rows else None
-
-    if fw_details:
-        return fw_details.package_version
-
-    print("No firmware version found for the server.")
-    return None
-
-
-def get_domain_name(handle, server_ls_dn, blade_dn):
-    # Query the server managed object
-    if server_ls_dn:
-        server = handle.query_dn(server_ls_dn)
-        if not server:
-            print(f"No server found with Ls_DN: {server_ls_dn}")
-            return None
-
-        if server.domain:
-            return server.domain
-    else:
-        domain_list = handle.query_classid(class_id="ExtpolClient")
-        for domain in domain_list:
-            if domain.id in blade_dn:
-                return domain.name
-
-    print("No domain found for the server.")
-    return None
+def get_domain_name(handle, server_ls_dn):
+    profile = handle.query_dn(server_ls_dn) if server_ls_dn else None
+    return getattr(profile, "domain", None)
 
 
 def get_firmware_list():
@@ -121,76 +96,32 @@ class RecoveryRequired(Exception):
 
 class UCSFirmwareUpgrader:
     def __init__(self, hostname, username, password):
-        self.handle = UcscHandle(hostname, username, password)
-        self.upgrade_status = {}  # Dictionary to store upgrade status for each server
+        self.handle = make_handle(hostname, username, password)
         self.login()
 
     def login(self):
-        try:
-            self.handle.login()
-            logger.info("Successfully logged in to UCSC")
-        except UcscException as e:
-            logger.error(f"Failed to log in to UCSC: {str(e)}")
-            raise
+        if not self.handle.login():
+            raise ConnectionError("UCS login failed")
 
     def logout(self):
-        if self.handle:
-            self.handle.logout()
-            logger.info("Logged out from UCSC")
+        self.handle.logout()
 
-    def find_upgrade_server(self, serial_number):
-        matches = list(server_matches(self.handle, "serial_number", serial_number))
-        if len(matches) > 1:
-            raise ValueError("Multiple servers match the requested serial number")
-        return matches[0][1] if matches else None
-
-    def check_server_profile(self, server):
-        try:
-            ls_server = self.handle.query_dn(server.assigned_to_dn)
-            if ls_server:
-                logger.info(f"Server {server.dn} has a service profile")
-                return True
-            else:
-                logger.info(f"Server {server.dn} does not have a service profile")
-                return False
-        except UcscException as e:
-            logger.error(f"Error checking server profile: {str(e)}")
-            raise Exception(f"Error checking server profile: {str(e)}")
-
-    def disconnect_template(self, server):
-        try:
-            ls_server = self.handle.query_dn(server.assigned_to_dn)
-            if ls_server:
-                original_template = ls_server.src_templ_name
-                ls_server.src_templ_name = ""
-                self.handle.set_mo(ls_server)
-                self.handle.commit()
-                logger.info(f"Disconnected template from server: {server.dn}")
-                return original_template
-            else:
-                logger.warning(f"No profile found for server {server.dn}")
-        except UcscException as e:
-            logger.error(f"Error disconnectiong template: {str(e)}")
-            raise
-
-    def connect_template(self, server, original_template):
-        try:
-            ls_server = self.handle.query_dn(server.assigned_to_dn)
-            if ls_server:
-                ls_server.src_templ_name = original_template
-                self.handle.set_mo(ls_server)
-                self.handle.commit()
-                logger.info(f"Reconnected profile to server {server.dn}")
-            else:
-                logger.warning(f"No profile found for server {server.dn}")
-        except UcscException as e:
-            logger.error(f"Error connecting profile: {str(e)}")
-            raise
+    def update_template(self, server, expected, target):
+        profile = self.handle.query_dn(server.assigned_to_dn)
+        if (
+            profile is None
+            or profile.pn_dn != server.dn
+            or (profile.src_templ_name or "") != expected
+        ):
+            raise ReviewRequired("Profile association or template changed")
+        profile.src_templ_name = target
+        self.handle.set_mo(profile)
+        self.handle.commit()
 
     def upgrade_server(self, server, firmware_version):
         profile = self.handle.query_dn(server.assigned_to_dn)
-        if profile is None:
-            raise ValueError("Assigned service profile no longer exists")
+        if profile is None or profile.pn_dn != server.dn or profile.src_templ_name:
+            raise ReviewRequired("Assigned service profile or template changed")
         profile.host_fw_policy_name = firmware_version
         self.handle.add_mo(profile, modify_present=True)
         self.handle.commit()
@@ -198,7 +129,7 @@ class UCSFirmwareUpgrader:
     def restart_server(self, server):
         # LsmaintAck is the "ack" child of this specific LsServer in the UCS SDK.
         ack = self.handle.query_dn(f"{server.assigned_to_dn}/ack")
-        if ack is None:
+        if ack is None or getattr(ack, "oper_state", None) != "waiting-for-user":
             raise RecoveryRequired(
                 "No maintenance acknowledgement for the assigned service profile"
             )
@@ -212,127 +143,293 @@ class UCSFirmwareUpgrader:
             .execute("SELECT status FROM automations WHERE instance_id=?", (job_id,))
             .fetchone()
         )
-        if row is None or row["status"] == "stopping":
+        if row is None or row["status"] != "running":
             raise StopRequested()
 
+    def validated_plan(self, job):
+        if not job["approved_by"] or not job["plan_fingerprint"]:
+            raise ReviewRequired("A fresh approved plan is required")
+        plan = build_plan(self.handle, job)
+        if (
+            job["plan_expires_at"] <= time.time()
+            or fingerprint(
+                {
+                    "plan": plan,
+                    "job": job["instance_id"],
+                    "expires": job["plan_expires_at"],
+                }
+            )
+            != job["plan_fingerprint"]
+        ):
+            raise ReviewRequired(
+                "UCS inventory or approved compatibility path has changed"
+            )
+        return plan
+
+    def journal(self, job, phase, message):
+        with get_db() as db:
+            record_event(db, job, phase, message)
+
+    def mutate(self, job, phase, message, operation, *args):
+        require_integration_write("ucs")
+        with get_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if phase != "restore_template":
+                self.check_stop(job)
+            record_event(db, job, phase + "_intent", message)
+        try:
+            operation(*args)
+            self.journal(job, phase + "_accepted", message)
+        except Exception as exc:
+            raise RecoveryRequired(f"UCS outcome uncertain during {phase}") from exc
+
+    async def await_ack(self, job, deadline):
+        with get_db() as db:
+            db.execute(
+                "UPDATE automations SET maintenance_ack_by=NULL WHERE instance_id=?",
+                (job,),
+            )
+            record_event(
+                db,
+                job,
+                "awaiting_ack",
+                "Operator approval required for the pending reboot",
+            )
+        while True:
+            self.check_stop(job)
+            if time.monotonic() >= deadline:
+                raise RecoveryRequired("Maintenance acknowledgement deadline exceeded")
+            with get_db() as db:
+                db.execute(
+                    "UPDATE automations SET heartbeat_at=? WHERE instance_id=?",
+                    (int(time.time()), job),
+                )
+                row = db.execute(
+                    "SELECT maintenance_ack_by FROM automations WHERE instance_id=?",
+                    (job,),
+                ).fetchone()
+            if row["maintenance_ack_by"]:
+                return
+            await asyncio.sleep(5)
+
+    async def wait_for_bundle(self, job_id, server, version):
+        deadline = time.monotonic() + current_app.config.get("FIRMWARE_TIMEOUT", 3600)
+        restarted = False
+        while get_firmware_version(self.handle, server.dn) != version:
+            self.check_stop(job_id)
+            if time.monotonic() >= deadline:
+                raise RecoveryRequired("Timed out waiting for the target firmware")
+            heartbeat(job_id)
+            state = self.handle.query_dn(server.assigned_to_dn).oper_state
+            if "fail" in str(state).lower():
+                raise RecoveryRequired("Hardware reported a firmware failure")
+            if state == "pending-reboot" and not restarted:
+                await self.await_ack(job_id, deadline)
+                self.check_stop(job_id)
+                if (
+                    self.handle.query_dn(server.assigned_to_dn).oper_state
+                    == "pending-reboot"
+                ):
+                    self.mutate(
+                        job_id,
+                        "reboot",
+                        "Trigger acknowledged maintenance for the assigned profile",
+                        self.restart_server,
+                        server,
+                    )
+                    restarted = True
+            await asyncio.sleep(5)
+
+    def verify_result(self, plan):
+        try:
+            server = self.handle.query_dn(plan["server_dn"])
+            profile = self.handle.query_dn(plan["profile_dn"])
+            if (
+                server.serial != plan["serial"]
+                or server.assigned_to_dn != plan["profile_dn"]
+                or profile.pn_dn != plan["server_dn"]
+                or (profile.src_templ_name or "") != plan["template"]
+                or get_firmware_version(self.handle, server.dn)
+                != plan["steps"][-1]["version"]
+            ):
+                raise ValueError("Final server, profile, template or bundle differs")
+            verify_health(self.handle, server, profile)
+            observed = component_readings(self.handle, server.dn, plan["components"])
+            if any(r["observed"] != r["target_version"] for r in observed):
+                raise ValueError("Component versions differ")
+            return ", ".join(f"{r['relative_dn']}={r['observed']}" for r in observed)
+        except Exception as exc:
+            raise RecoveryRequired(
+                "Target firmware, hardware health or profile could not be verified"
+            ) from exc
+
+    def restore_template(self, job_id, server, plan):
+        original = plan["template"]
+        try:
+            live_server = self.handle.query_dn(plan["server_dn"])
+            profile = self.handle.query_dn(plan["profile_dn"])
+            if (
+                live_server.serial != plan["serial"]
+                or live_server.assigned_to_dn != plan["profile_dn"]
+                or profile.pn_dn != plan["server_dn"]
+                or profile.src_templ_name
+            ):
+                raise ValueError("Profile assignment or template changed")
+        except Exception as exc:
+            raise RecoveryRequired(
+                "Template restoration requires operator verification"
+            ) from exc
+        snapshot = plan["template_policy"]
+        try:
+            template = self.handle.query_dn(snapshot["dn"])
+            if (
+                template.type != snapshot["type"]
+                or template.oper_host_fw_policy_name != snapshot["effective_policy"]
+            ):
+                raise ValueError("Template's effective policy changed")
+        except Exception as exc:
+            raise RecoveryRequired(
+                "Template policy changed; verify the intended firmware before restoration"
+            ) from exc
+        self.mutate(
+            job_id,
+            "restore_template",
+            f"Restore {original} on assigned profile",
+            self.update_template,
+            server,
+            "",
+            original,
+        )
+        try:
+            if self.handle.query_dn(server.assigned_to_dn).src_templ_name != original:
+                raise ValueError("Template mismatch")
+        except Exception as exc:
+            raise RecoveryRequired(
+                "Original service template could not be verified"
+            ) from exc
+        self.journal(
+            job_id,
+            "template_verified",
+            "Verified the original service template",
+        )
+
     async def upgrade_firmware(self, job):
-        original = None
         job_id = job["instance_id"]
         try:
-            server = self.find_upgrade_server(job["serial_number"])
-            if not server or not self.check_server_profile(server):
-                raise ValueError("Server or assigned service profile not found")
-            profile = self.handle.query_dn(server.assigned_to_dn)
-            original = profile.src_templ_name or ""
-            running = get_firmware_version(self.handle, server.dn)
-            steps = [job["data"]]
-            if self.needs_double_upgrade(running, job["force_direct_upgrade"]):
-                intermediate = job["intermediate_version"]
-                if not intermediate or intermediate == job["data"]:
-                    raise ValueError(
-                        "A distinct intermediate firmware package is required"
-                    )
-                steps.insert(0, intermediate)
-            packages = {}
-            for package in self.handle.query_classid("FirmwareComputeHostPack"):
-                if package.name in steps:
-                    if package.name in packages:
-                        raise ValueError("Firmware package name is ambiguous")
-                    packages[package.name] = package
-            version_field = (
-                "blade_bundle_version"
-                if server.__class__.__name__ == "ComputeBlade"
-                else "rack_bundle_version"
-            )
-            expected = [
-                getattr(packages.get(step), version_field, None) for step in steps
-            ]
-            if not all(expected):
-                raise ValueError(
-                    "Missing target firmware bundle for this hardware type"
-                )
-            if len(set(expected)) != len(expected):
-                raise ValueError("Intermediate and target firmware bundles must differ")
+            try:
+                plan = self.validated_plan(job)
+                server = self.handle.query_dn(plan["server_dn"])
+                if (
+                    server is None
+                    or server.assigned_to_dn != plan["profile_dn"]
+                    or server.serial != plan["serial"]
+                ):
+                    raise ReviewRequired("Physical server or assigned profile changed")
+            except ReviewRequired:
+                raise
+            except Exception as exc:
+                raise ReviewRequired("Cannot verify inventory before dispatch") from exc
+            original = plan["template"]
             self.check_stop(job_id)
             with get_db() as db:
                 db.execute(
                     "UPDATE automations SET tamplate=? WHERE instance_id=?",
                     (original, job_id),
                 )
+            if plan["source_version"] == plan["steps"][-1]["version"]:
+                try:
+                    observed = self.verify_result(plan)
+                except RecoveryRequired as exc:
+                    raise ReviewRequired(
+                        "Bundle is installed but its components or health require review"
+                    ) from exc
+                self.journal(
+                    job_id,
+                    "verified",
+                    f"Already installed. Verified components: {observed}",
+                )
+                yield {
+                    "progress": 100,
+                    "message": "Target firmware and components are already installed",
+                }
+                return
+            detached = False
             dispatched = False
+            safe_to_restore = True
             try:
                 if original:
-                    self.disconnect_template(server)
-                for index, (step, version) in enumerate(zip(steps, expected)):
                     self.check_stop(job_id)
-                    if get_firmware_version(self.handle, server.dn) == version:
-                        continue
-                    yield {"message": f"Installing {step}"}
-                    dispatched = True
-                    self.upgrade_server(server, step)
-                    deadline = time.monotonic() + current_app.config.get(
-                        "FIRMWARE_TIMEOUT", 3600
+                    self.mutate(
+                        job_id,
+                        "detach_template",
+                        f"Detach {original} from {plan['profile_dn']}",
+                        self.update_template,
+                        server,
+                        original,
+                        "",
                     )
-                    restarted = False
-                    while get_firmware_version(self.handle, server.dn) != version:
-                        self.check_stop(job_id)
-                        if time.monotonic() >= deadline:
-                            raise RecoveryRequired(
-                                "Timed out waiting for the target firmware"
-                            )
-                        state = self.handle.query_dn(server.assigned_to_dn).oper_state
-                        if "fail" in str(state).lower():
-                            raise RecoveryRequired(
-                                "Hardware reported a firmware failure"
-                            )
-                        if state == "pending-reboot" and not restarted:
-                            self.check_stop(job_id)
-                            self.restart_server(server)
-                            restarted = True
-                        await asyncio.sleep(5)
-                    yield {"progress": int(100 * (index + 1) / len(steps))}
+                    detached = True
+                    if self.handle.query_dn(plan["profile_dn"]).src_templ_name:
+                        raise RecoveryRequired(
+                            "Template detachment could not be verified"
+                        )
+                    self.journal(
+                        job_id, "detached", "Verified profile template detached"
+                    )
+                for index, step in enumerate(plan["steps"]):
+                    self.check_stop(job_id)
+                    version, package = step["version"], step["package"]
+                    yield {"message": f"Installing {package}"}
+                    self.check_stop(job_id)
+                    self.mutate(
+                        job_id,
+                        "apply_policy",
+                        f"Apply {package} to {plan['profile_dn']}",
+                        self.upgrade_server,
+                        server,
+                        package,
+                    )
+                    dispatched = True
+                    await self.wait_for_bundle(job_id, server, version)
+                    self.journal(
+                        job_id, "bundle_verified", f"Observed running bundle {version}"
+                    )
+                    yield {"progress": int(100 * (index + 1) / len(plan["steps"]))}
                     self.check_stop(job_id)
             except StopRequested:
-                if (
-                    dispatched
-                    and get_firmware_version(self.handle, server.dn) != version
-                ):
+                if dispatched:
+                    safe_to_restore = False
                     raise RecoveryRequired(
-                        "Stop requested after dispatch; verify firmware state"
+                        "Stopped after policy dispatch; verify hardware and template"
                     )
                 raise
+            except RecoveryRequired:
+                safe_to_restore = False
+                raise
             except Exception as exc:
-                if dispatched:
+                if dispatched or detached:
+                    safe_to_restore = False
                     raise RecoveryRequired(
-                        "Verify the firmware state before retrying"
+                        "Hardware outcome must be reconciled"
                     ) from exc
                 raise
             finally:
-                if original:
-                    try:
-                        self.connect_template(server, original)
-                        if (
-                            self.handle.query_dn(server.assigned_to_dn).src_templ_name
-                            != original
-                        ):
-                            raise ValueError("Template mismatch")
-                    except Exception as exc:
-                        raise RecoveryRequired(
-                            "Original service template could not be verified"
-                        ) from exc
-            if get_firmware_version(self.handle, server.dn) != expected[-1]:
-                raise RecoveryRequired("Target firmware could not be verified")
+                if detached and not safe_to_restore:
+                    self.journal(
+                        job_id,
+                        "restore_deferred",
+                        "Original template recorded; inspect pending changes before restoring",
+                    )
+                if detached and safe_to_restore:
+                    self.restore_template(job_id, server, plan)
+            observed = self.verify_result(plan)
+            self.journal(
+                job_id,
+                "verified",
+                f"Verified hardware health, profile, bundle and components: {observed}",
+            )
         finally:
             try:
                 self.logout()
             except Exception:
                 logger.warning("UCS logout failed")
-
-    @staticmethod
-    def needs_double_upgrade(current_version, force_direct_upgrade=False):
-        import re
-
-        match = re.match(r"^(\d+)\.(\d+)", current_version or "")
-        if not match:
-            raise ValueError("Unknown firmware version; compatibility requires review")
-        return int(match[1]) < 4 and not force_direct_upgrade

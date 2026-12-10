@@ -29,7 +29,7 @@ export class DutyRosterUI {
         document.body.appendChild(this.modalContainer);
 
         // Initialize managers and components
-        this.stateManager = new RosterStateManager();
+        this.stateManager = new RosterStateManager(this.container.dataset.apiRoot, this.container.dataset.timeZone);
         this.dialogManager = new DialogManager(this.modalContainer);
         this.memberDialog = new MemberDialog(this.dialogManager, this.stateManager);
         this.constraintDialog = new ConstraintDialog(this.dialogManager, this.stateManager);
@@ -44,7 +44,7 @@ export class DutyRosterUI {
         this.loadData();
 
         // Start periodic updates
-        this.stateManager.startPeriodicUpdates();
+        this.refreshTimer = window.setInterval(() => this.loadData(), 5 * 60 * 1000);
     }
 
     async handleStateUpdate(state) {
@@ -102,13 +102,13 @@ export class DutyRosterUI {
                             הוסף חבר צוות
                         </button>
                         <div class="month-navigation">
-                            <button class="btn-icon" id="prevMonth">
+                            <button class="btn-icon" id="prevMonth" aria-label="החודש הקודם">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M9 18l6-6-6-6"/>
                             </svg>
                             </button>
-                            <span id="currentMonth"></span>
-                            <button class="btn-icon" id="nextMonth">
+                            <span id="currentMonth" aria-live="polite"></span>
+                            <button class="btn-icon" id="nextMonth" aria-label="החודש הבא">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M15 18l-6-6 6-6"/>
                             </svg>
@@ -123,6 +123,7 @@ export class DutyRosterUI {
                         </div>
                     </div>
                 </div>
+                <p id="rosterLoadStatus" role="status"></p>
                 <div class="roster-grid">
                     <div class="roster-sidebar">
                         <h3>חברי צוות</h3>
@@ -179,31 +180,36 @@ export class DutyRosterUI {
     }
 
     async loadAssignments() {
-        // Fix timezone issues by using UTC dates
-        const year = this.stateManager.currentDate.getFullYear();
-        const month = this.stateManager.currentDate.getMonth(); // 0-11
-
-        // Calculate the first day of the week that contains the first day of the month
-        const firstDayOfMonth = new Date(year, month, 1);
-        const firstDayOfWeek = firstDayOfMonth.getDay();
-        const daysFromPrevMonth = firstDayOfWeek;
-
-        // Calculate the last day of the week that contains the last day of the month
-        const lastDayOfMonth = new Date(year, month + 1, 0);
-        const lastDayOfWeek = lastDayOfMonth.getDay();
-        const daysToNextMonth = 6 - lastDayOfWeek;
-
-        // Create dates using UTC to avoid timezone issues
-        const startDate = new Date(Date.UTC(year, month, 1 - daysFromPrevMonth));
-        const endDate = new Date(Date.UTC(year, month + 1, daysToNextMonth));
-
-        await this.stateManager.updateAssignments(startDate, endDate);
+        const request = Symbol();
+        this.monthRequest = request;
+        const status = document.getElementById('rosterLoadStatus');
+        const calendar = document.getElementById('rosterCalendar');
+        status.textContent = 'טוען שיבוצים…';
+        calendar.setAttribute('aria-busy', 'true');
+        calendar.inert = true;
+        try {
+            await this.stateManager.updateAssignments();
+            if (this.monthRequest === request) {
+                status.textContent = '';
+                calendar.inert = false;
+            }
+        } catch (error) {
+            if (this.monthRequest === request) {
+                status.textContent = 'טעינת השיבוצים נכשלה. בחרו מחדש בחודש כדי לנסות שוב.';
+            }
+        } finally {
+            if (this.monthRequest === request) calendar.removeAttribute('aria-busy');
+        }
     }
 
     renderUI() {
+        const previous = document.activeElement;
         this.membersList.render();
         this.calendarView.renderCalendar();
         this.calendarView.updateMonthDisplay();
+        if (previous?.id && !previous.isConnected) {
+            document.getElementById(previous.id)?.focus({ preventScroll: true });
+        }
     }
 
     navigateMonth(delta) {
@@ -212,7 +218,8 @@ export class DutyRosterUI {
             this.stateManager.currentDate.getMonth() + delta,
             1
         );
-        this.loadAssignments().then(() => this.renderUI());
+        this.renderUI();
+        this.loadAssignments();
     }
 
     async showHelpDialog() {
@@ -229,272 +236,93 @@ export class DutyRosterUI {
         await this.dialogManager.showModal(helpContent.title, content);
     }
 
-    async showAutoScheduleDialog() {
-        // דיאלוג בחירת חודש/חודשים בלבד
-        const now = new Date();
-        const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const content = `
-            <div class="auto-schedule-dialog">
-                <p>בחר חודש התחלה ומספר חודשים לשיבוץ אוטומטי:</p>
-                <div class="form-group">
-                    <label for="monthSelect">חודש התחלה:</label>
-                    <input type="month" id="monthSelect" class="form-control" value="${defaultMonth}">
-                </div>
-                <div class="form-group">
-                    <label for="monthsCount">מספר חודשים:</label>
-                    <input type="number" id="monthsCount" class="form-control" value="1" min="1" max="12">
-                </div>
-                <div class="modal-actions">
-                    <button class="btn btn-primary" data-action="confirm">שבץ</button>
-                    <button class="btn btn-secondary" data-action="cancel">ביטול</button>
-                </div>
-            </div>
-        `;
-        const result = await new Promise((resolve) => {
-            this.dialogManager.showModal('שיבוץ אוטומטי', content);
-            setTimeout(() => {
-                const modal = document.querySelector('.auto-schedule-dialog');
-                if (!modal) return resolve(null);
-                const confirmBtn = modal.querySelector('[data-action="confirm"]');
-                const cancelBtn = modal.querySelector('[data-action="cancel"]');
-                confirmBtn?.addEventListener('click', () => {
-                    const month = modal.querySelector('#monthSelect')?.value;
-                    const months = parseInt(modal.querySelector('#monthsCount')?.value);
-                    resolve({ month, months });
-                    document.body.querySelector('#modal-container').innerHTML = '';
-                });
-                cancelBtn?.addEventListener('click', () => {
-                    resolve(null);
-                    document.body.querySelector('#modal-container').innerHTML = '';
-                });
-            }, 0);
-        });
-        if (result && result.month && !isNaN(result.months) && result.months > 0) {
-            try {
-                NotificationManager.showNotification('מבצע שיבוץ אוטומטי...', 'info');
-                const response = await fetch('/duty-roster/api/roster/auto-schedule', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ month: result.month, months: result.months })
-                });
-                const data = await response.json();
-                if (!response.ok) throw new Error(data.error || 'שגיאה בשיבוץ אוטומטי');
-                NotificationManager.showNotification('השיבוץ האוטומטי הושלם בהצלחה', 'success');
-
-                // Update currentDate to the month that was scheduled
-                const [year, month] = result.month.split('-').map(Number);
-                this.stateManager.currentDate = new Date(Date.UTC(year, month - 1, 1));
-
-                await this.loadAssignments();
-                this.renderUI();
-            } catch (error) {
-                NotificationManager.showNotification(`שגיאה בביצוע שיבוץ אוטומטי: ${error.message}`, 'error');
-            }
-        } else if (result) {
-            NotificationManager.showNotification('נא למלא את כל השדות בצורה תקינה', 'error');
+    async changeAssignments(action) {
+        const remove = action === 'delete';
+        const title = remove ? 'מחיקת שיבוצים' : 'שיבוץ אוטומטי';
+        const content = `<form>
+            <label for="periodMonth">חודש התחלה</label>
+            <input class="form-control" id="periodMonth" name="month" type="month" required value="${this.stateManager.formatDate(this.stateManager.currentDate).slice(0, 7)}">
+            <label for="periodCount">מספר חודשים</label>
+            <input class="form-control" id="periodCount" name="months" type="number" required min="1" max="24" value="1">
+            ${remove ? '<p>כל השיבוצים בטווח הנבחר יימחקו.</p>' : ''}
+            <div class="modal-actions"><button type="submit" class="btn btn-primary">${title}</button>
+            <button type="button" class="btn btn-secondary" data-action="cancel">ביטול</button></div></form>`;
+        const form = await this.dialogManager.showModal(title, content);
+        if (!form) return;
+        try {
+            const path = remove ? 'assignments/delete-range' : 'roster/auto-schedule';
+            const result = await this.stateManager.save(path, form);
+            const missing = result.assignments?.filter(day => day.member_id === null).length;
+            NotificationManager.showNotification(missing ? `השיבוץ הסתיים. ${missing} ימים נותרו ללא תורן זמין.` : result.message, missing ? 'warning' : 'success');
+            await this.loadAssignments();
+        } catch (error) {
+            NotificationManager.showNotification(error.message, 'error');
         }
     }
 
-    async showDeleteAssignmentsDialog() {
-        // דיאלוג בחירת חודש/חודשים למחיקה
-        const now = new Date();
-        const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const content = `
-            <div class="delete-assignments-dialog">
-                <p>בחר חודש התחלה ומספר חודשים למחיקת כל השיבוצים:</p>
-                <div class="form-group">
-                    <label for="monthSelectDel">חודש התחלה:</label>
-                    <input type="month" id="monthSelectDel" class="form-control" value="${defaultMonth}">
-                </div>
-                <div class="form-group">
-                    <label for="monthsCountDel">מספר חודשים:</label>
-                    <input type="number" id="monthsCountDel" class="form-control" value="1" min="1" max="12">
-                </div>
-                <div class="modal-actions">
-                    <button class="btn btn-danger" data-action="confirm">מחק</button>
-                    <button class="btn btn-secondary" data-action="cancel">ביטול</button>
-                </div>
-            </div>
-        `;
-        const result = await new Promise((resolve) => {
-            this.dialogManager.showModal('מחיקת שיבוצים', content);
-            setTimeout(() => {
-                const modal = document.querySelector('.delete-assignments-dialog');
-                if (!modal) return resolve(null);
-                const confirmBtn = modal.querySelector('[data-action="confirm"]');
-                const cancelBtn = modal.querySelector('[data-action="cancel"]');
-                confirmBtn?.addEventListener('click', () => {
-                    const month = modal.querySelector('#monthSelectDel')?.value;
-                    const months = parseInt(modal.querySelector('#monthsCountDel')?.value);
-                    resolve({ month, months });
-                    document.body.querySelector('#modal-container').innerHTML = '';
-                });
-                cancelBtn?.addEventListener('click', () => {
-                    resolve(null);
-                    document.body.querySelector('#modal-container').innerHTML = '';
-                });
-            }, 0);
-        });
-        if (result && result.month && !isNaN(result.months) && result.months > 0) {
-            try {
-                NotificationManager.showNotification('מוחק שיבוצים...', 'info');
-                const response = await fetch('/duty-roster/api/assignments/delete-range', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ month: result.month, months: result.months })
-                });
-                const data = await response.json();
-                if (!response.ok) throw new Error(data.error || 'שגיאה במחיקת שיבוצים');
-                NotificationManager.showNotification('כל השיבוצים נמחקו בהצלחה', 'success');
-                await this.loadAssignments();
-                this.renderUI();
-            } catch (error) {
-                NotificationManager.showNotification(`שגיאה במחיקת שיבוצים: ${error.message}`, 'error');
-            }
-        } else if (result) {
-            NotificationManager.showNotification('נא למלא את כל השדות בצורה תקינה', 'error');
-        }
+    showAutoScheduleDialog() {
+        return this.changeAssignments('schedule');
+    }
+
+    showDeleteAssignmentsDialog() {
+        return this.changeAssignments('delete');
     }
 
     jumpToToday() {
-        this.stateManager.currentDate = new Date();
-        this.loadAssignments().then(() => this.renderUI());
+        this.stateManager.currentDate = this.stateManager.today();
+        this.renderUI();
+        this.loadAssignments();
     }
 
     async showExportOutlookDialog() {
-        // דיאלוג בחירת טווח תאריכים לייצוא
-        const now = new Date();
-        const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-        const nextMonthStr = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}`;
-
-        const content = `
-            <div class="export-outlook-dialog">
-                <p>בחר שיטת ייצוא לתורנויות ל-Outlook:</p>
-                
-                <div class="export-tabs">
-                    <button class="tab-btn" data-tab="date-range">טווח תאריכים</button>
-                    <button class="tab-btn active" data-tab="month-range">טווח חודשים</button>
-                </div>
-                
-                <div class="tab-content" id="date-range-tab">
-                    <div class="form-group">
-                        <label for="startDateExport">תאריך התחלה:</label>
-                        <input type="date" id="startDateExport" class="form-control" value="${this.stateManager.formatDate(now)}">
-                    </div>
-                    <div class="form-group">
-                        <label for="endDateExport">תאריך סיום:</label>
-                        <input type="date" id="endDateExport" class="form-control" value="${this.stateManager.formatDate(new Date(now.getFullYear(), now.getMonth() + 1, 0))}">
-                    </div>
-                </div>
-                
-                <div class="tab-content active" id="month-range-tab">
-                    <div class="form-group">
-                        <label for="monthSelectExport">חודש התחלה:</label>
-                        <input type="month" id="monthSelectExport" class="form-control" value="${currentMonth}">
-                    </div>
-                    <div class="form-group">
-                        <label for="monthsCountExport">מספר חודשים:</label>
-                        <input type="number" id="monthsCountExport" class="form-control" value="1" min="1" max="12">
-                    </div>
-                </div>
-                
-                <div class="export-info">
-                    <p><strong>הוראות ייבוא ל-Outlook:</strong></p>
-                    <ol>
-                        <li>לחץ על "ייצא" להורדת קובץ ה-ICS</li>
-                        <li>פתח את Outlook</li>
-                        <li>לך ל-File > Open & Export > Import/Export</li>
-                        <li>בחר "Import an iCalendar (.ics) or vCalendar file (.vcs)"</li>
-                        <li>בחר את הקובץ שהורדת ולחץ "OK"</li>
-                    </ol>
-                </div>
-                <div class="modal-actions">
-                    <button class="btn btn-outlook" data-action="export">ייצא</button>
-                    <button class="btn btn-secondary" data-action="cancel">ביטול</button>
-                </div>
-            </div>
-        `;
-
-        const result = await new Promise((resolve) => {
-            this.dialogManager.showModal('ייצוא ל-Outlook', content);
-            setTimeout(() => {
-                const modal = document.querySelector('.export-outlook-dialog');
-                if (!modal) return resolve(null);
-
-                // Tab switching functionality
-                const tabBtns = modal.querySelectorAll('.tab-btn');
-                const tabContents = modal.querySelectorAll('.tab-content');
-
-                tabBtns.forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        const tabName = btn.dataset.tab;
-
-                        // Update active tab button
-                        tabBtns.forEach(b => b.classList.remove('active'));
-                        btn.classList.add('active');
-
-                        // Update active tab content
-                        tabContents.forEach(content => content.classList.remove('active'));
-                        modal.querySelector(`#${tabName}-tab`).classList.add('active');
-                    });
+        const day = this.stateManager.currentDate;
+        const month = this.stateManager.formatDate(day).slice(0, 7);
+        const last = new Date(day.getFullYear(), day.getMonth() + 1, 0, 12);
+        const content = `<form>
+            <label for="exportPeriod">ייצוא לפי</label><select id="exportPeriod" name="period">
+                <option value="months">חודשים</option><option value="dates">תאריכים</option>
+            </select>
+            <fieldset data-period="months">
+                <label for="exportMonth">חודש התחלה</label><input type="month" id="exportMonth" name="month" required value="${month}">
+                <label for="exportCount">מספר חודשים</label><input type="number" id="exportCount" name="months" required min="1" max="24" value="1">
+            </fieldset>
+            <fieldset data-period="dates" disabled hidden>
+                <label for="exportStart">מתאריך</label><input type="date" id="exportStart" name="start_date" required value="${month}-01">
+                <label for="exportEnd">עד תאריך</label><input type="date" id="exportEnd" name="end_date" required value="${this.stateManager.formatDate(last)}">
+            </fieldset>
+            <p>ניתן לפתוח את קובץ ה־ICS ב־Outlook או לייבא אותו ליומן.</p>
+            <div class="modal-actions"><button class="btn btn-outlook" type="submit">ייצא</button>
+            <button class="btn btn-secondary" type="button" data-action="cancel">ביטול</button></div></form>`;
+        const form = await this.dialogManager.showModal('ייצוא ל-Outlook', content, wrapper => {
+            const selector = wrapper.querySelector('#exportPeriod');
+            selector.addEventListener('change', () => {
+                wrapper.querySelectorAll('fieldset').forEach(group => {
+                    group.hidden = group.disabled = group.dataset.period !== selector.value;
                 });
-
-                const exportBtn = modal.querySelector('[data-action="export"]');
-                const cancelBtn = modal.querySelector('[data-action="cancel"]');
-
-                exportBtn?.addEventListener('click', () => {
-                    const activeTab = modal.querySelector('.tab-btn.active').dataset.tab;
-
-                    if (activeTab === 'date-range') {
-                        const startDate = modal.querySelector('#startDateExport')?.value;
-                        const endDate = modal.querySelector('#endDateExport')?.value;
-                        resolve({ type: 'date-range', startDate, endDate });
-                    } else {
-                        const month = modal.querySelector('#monthSelectExport')?.value;
-                        const months = parseInt(modal.querySelector('#monthsCountExport')?.value);
-                        resolve({ type: 'month-range', month, months });
-                    }
-
-                    document.body.querySelector('#modal-container').innerHTML = '';
-                });
-
-                cancelBtn?.addEventListener('click', () => {
-                    resolve(null);
-                    document.body.querySelector('#modal-container').innerHTML = '';
-                });
-            }, 0);
+            });
+            const start = wrapper.querySelector('#exportStart');
+            const end = wrapper.querySelector('#exportEnd');
+            const setMinimum = () => { end.min = start.value; };
+            start.addEventListener('change', setMinimum);
+            setMinimum();
         });
-
-        if (result) {
-            try {
-                NotificationManager.showNotification('מייצא תורנויות...', 'info');
-
-                let url, filename;
-
-                if (result.type === 'date-range' && result.startDate && result.endDate) {
-                    url = `/duty-roster/api/export/outlook?start_date=${result.startDate}&end_date=${result.endDate}`;
-                    filename = `duty_roster_${result.startDate}_to_${result.endDate}.ics`;
-                } else if (result.type === 'month-range' && result.month && !isNaN(result.months) && result.months > 0) {
-                    url = `/duty-roster/api/export/outlook/month?month=${result.month}&months=${result.months}`;
-                    filename = `duty_roster_${result.month}_${result.months}_months.ics`;
-                } else {
-                    NotificationManager.showNotification('נא למלא את כל השדות בצורה תקינה', 'error');
-                    return;
-                }
-
-                // Create download link
-                const link = document.createElement('a');
-                link.href = url;
-                link.download = filename;
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-
-                NotificationManager.showNotification('הקובץ יוצא בהצלחה!', 'success');
-            } catch (error) {
-                NotificationManager.showNotification(`שגיאה בייצוא הקובץ: ${error.message}`, 'error');
-            }
+        if (!form) return;
+        const months = form.period === 'months';
+        const query = months ? { month: form.month, months: form.months } : { start_date: form.start_date, end_date: form.end_date };
+        try {
+            const path = 'export/outlook' + (months ? '/month' : '') + '?' + new URLSearchParams(query);
+            const response = await this.stateManager.request(path);
+            if (!response.headers.get('content-type')?.startsWith('text/calendar')) throw new Error('השרת לא החזיר קובץ יומן');
+            const url = URL.createObjectURL(await response.blob());
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'duty_roster_' + (months ? form.month : form.start_date) + '.ics';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) {
+            NotificationManager.showNotification(error.message, 'error');
         }
     }
 }

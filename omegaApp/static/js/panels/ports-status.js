@@ -1,3 +1,4 @@
+import { escapeHtml } from '../features/dashboard/utils/DomUtils.js';
 import { elements } from './panels-main.js';
 import { showNotification } from './ui-utils.js';
 import { handleEditClick } from './modal.js';
@@ -85,11 +86,8 @@ export class PortsStatusManager {
         const warningPanels = [];
 
         panelsData.forEach(panel => {
-            if (!panel.how_many_ports_remain) return;
-
-            const portsByDest = this.parsePortsRemaining(panel.how_many_ports_remain);
-            
-            portsByDest.forEach(({ dest, ports }) => {
+            if (panel.inventory_missing) return;
+            Object.entries(panel.port_counts || {}).forEach(([dest, ports]) => {
                 const panelInfo = {
                     dcimId: panel.dcim_id,
                     name: panel.name,
@@ -111,18 +109,6 @@ export class PortsStatusManager {
         this.renderStatusList(criticalPanels, warningPanels);
     }
 
-    parsePortsRemaining(portsStr) {
-        return portsStr.split(',')
-            .map(part => {
-                const [dest, ports] = part.split(':').map(s => s.trim());
-                return {
-                    dest,
-                    ports: parseInt(ports) || 0
-                };
-            })
-            .filter(({ dest, ports }) => dest && !isNaN(ports));
-    }
-
     renderStatusList(criticalPanels, warningPanels) {
         this.statusList.innerHTML = `
             ${this.renderPanelSection('פאנלים במצב קריטי', criticalPanels, 'critical')}
@@ -131,6 +117,7 @@ export class PortsStatusManager {
     }
 
     renderPanelSection(title, panels, className) {
+        const canEdit = document.getElementById("panels-table").dataset.canEdit === "1";
         if (!panels.length) return '';
 
         return `
@@ -140,17 +127,17 @@ export class PortsStatusManager {
                     ${panels.map(panel => `
                         <div class="panel-card">
                             <div class="panel-card-header">
-                                <span class="panel-name">${panel.name || panel.dcimId}</span>
+                                <span class="panel-name">${escapeHtml(panel.name || panel.dcimId)}</span>
                                 <span class="ports-count">${panel.portsRemaining} פורטים</span>
                             </div>
                             <div class="panel-card-body">
-                                <div>אולם: ${panel.room}</div>
-                                <div>מסד: ${panel.rack}</div>
-                                <div>יעד: ${panel.destination}</div>
+                                <div>אולם: ${escapeHtml(panel.room)}</div>
+                                <div>מסד: ${escapeHtml(panel.rack)}</div>
+                                <div>יעד: ${escapeHtml(panel.destination)}</div>
                             </div>
-                            <button class="edit-panel-btn" data-dcim-id="${panel.dcimId || panel.id}">
+                            ${canEdit ? `<button class="edit-panel-btn" data-dcim-id="${escapeHtml(panel.dcimId || panel.id)}">
                                 ערוך פאנל
-                            </button>
+                            </button>` : ''}
                         </div>
                     `).join('')}
                 </div>

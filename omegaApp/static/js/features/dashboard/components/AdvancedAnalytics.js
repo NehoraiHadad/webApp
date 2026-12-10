@@ -1,3 +1,4 @@
+import { summarize, displayMetric, storageCapacity } from '../utils/Measurements.js';
 import { ChartContainer } from '../charts/components/ChartContainer.js';
 import { DataValidator } from '../charts/data/DataValidator.js';
 import { ColorSchemes } from '../charts/config/ColorSchemes.js';
@@ -319,9 +320,9 @@ export default class AdvancedAnalytics {
             this.updateSummaryValue('totalStorage', totalStorage);
             this.updateSummaryValue('avgStorage', avgStorage);
             this.updateSummaryValue('totalCores', totalCores);
-            this.updateSummaryValue('avgTemp', `${avgTemp}°C`);
-            this.updateSummaryValue('avgPower', `${avgPower}W`);
-            this.updateSummaryValue('maxPower', `${maxPower}W`);
+            this.updateSummaryValue('avgTemp', displayMetric(avgTemp, '°C'));
+            this.updateSummaryValue('avgPower', displayMetric(avgPower, 'W'));
+            this.updateSummaryValue('maxPower', displayMetric(maxPower, 'W'));
         } catch (error) {
             console.error('Error updating summary cards:', error);
             this.showError('שגיאה בעדכון נתוני סיכום');
@@ -364,76 +365,29 @@ export default class AdvancedAnalytics {
 
     // Helper methods for calculations
     calculateTotalStorage(servers) {
-        let totalGB = 0;
-        servers.forEach(server => {
-            if (server.storage && server.storage.disks) {
-                Object.values(server.storage.disks).forEach(drives => {
-                    drives.forEach(drive => {
-                        totalGB += drive.capacity_gb || 0;
-                    });
-                });
-            }
-        });
-        return this.formatStorageSize(totalGB * 1024 * 1024 * 1024); // Convert GB to bytes
+        const {total} = summarize(servers.map(storageCapacity));
+        return total === null ? 'אין מדידה' : this.formatStorageSize(total * 1024 ** 3);
     }
 
     calculateAverageStorage(servers) {
-        let totalGB = 0;
-        let serverCount = 0;
-        servers.forEach(server => {
-            if (server.storage && server.storage.disks) {
-                let serverStorage = 0;
-                Object.values(server.storage.disks).forEach(drives => {
-                    drives.forEach(drive => {
-                        serverStorage += drive.capacity_gb || 0;
-                    });
-                });
-                if (serverStorage > 0) {
-                    totalGB += serverStorage;
-                    serverCount++;
-                }
-            }
-        });
-        const avgGB = serverCount > 0 ? totalGB / serverCount : 0;
-        return this.formatStorageSize(avgGB * 1024 * 1024 * 1024); // Convert GB to bytes
+        const {average} = summarize(servers.map(storageCapacity));
+        return average === null ? 'אין מדידה' : this.formatStorageSize(average * 1024 ** 3);
     }
 
     calculateTotalCores(servers) {
-        return servers.reduce((sum, server) => {
-            const cpuCount = server.processors?.count || 0;
-            const coresPerCpu = server.processors?.cores_per_cpu || 0;
-            return sum + (cpuCount * coresPerCpu);
-        }, 0);
+        return displayMetric(summarize(servers.map(s => s.processors?.total_cores)).total);
     }
 
     calculateAverageTemperature(servers) {
-        const validServers = servers.filter(server => 
-            server?.temperature?.avg !== undefined);
-        
-        if (validServers.length === 0) return 0;
-        
-        const total = validServers.reduce((sum, server) => 
-            sum + server.temperature.avg, 0);
-        return Math.round(total / validServers.length);
+        return summarize(servers.map(s => s.temperature?.avg)).average;
     }
 
     calculateAveragePower(servers) {
-        console.log('Calculating average power for servers:', servers);
-        const total = servers.reduce((sum, server) => {
-            const power = server.power?.avg || 0;
-            console.log(`Server ${server.hostname || server.mgmt_ip}: ${power}W`);
-            return sum + power;
-        }, 0);
-        const average = Math.round(total / (servers.length || 1));
-        console.log(`Total power: ${total}W, Average power: ${average}W`);
-        return average;
+        return summarize(servers.map(s => s.power?.avg)).average;
     }
 
     calculateMaxPower(servers) {
-        return Math.max(...servers
-            .filter(server => server?.power?.avg !== undefined)
-            .map(server => server.power.avg)
-            .concat([0]));
+        return summarize(servers.map(s => s.power?.avg)).maximum;
     }
 
     formatStorageSize(bytes) {

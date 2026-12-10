@@ -1,8 +1,20 @@
-from flask import Blueprint, jsonify, request, current_app, g
 from typing import Dict
+
+from flask import Blueprint, current_app, g, jsonify, request
+
+from omegaApp.automation_manager import owned_job, serialize_job
 from omegaApp.db import get_db
-from omegaApp.modules import update_firmware_server
 from omegaApp.logger_manager import LoggerManager
+from omegaApp.modules.automation_catalog import (
+    MOCK_FIRMWARE_LIST as MOCK_FIRMWARE_LIST,
+)
+from omegaApp.modules.automation_catalog import (
+    MOCK_SERVERS as MOCK_SERVERS,
+)
+from omegaApp.modules.automation_catalog import (
+    get_firmware_versions,
+    search_server,
+)
 
 logger = LoggerManager().get_logger()
 
@@ -37,145 +49,6 @@ async def check_text():
         return jsonify(status="error", message="שירות המודל אינו זמין"), 502
 
 
-MOCK_SERVERS = {
-    "name": {
-        "server1": {
-            "domain": "central.cisco.com",
-            "usr_lbl": "Server server1",
-            "dn": "DN123456",
-            "serial": "SN123",
-            "name": "TLV",
-            "version": "1.1.0",
-        },
-        "server2": {
-            "domain": "central.cisco.com",
-            "usr_lbl": "Server server2",
-            "dn": "DN789012",
-            "serial": "SN456",
-            "name": "JLM",
-            "version": "1.2.0",
-        },
-    },
-    "serial_number": {
-        "SN123": {
-            "domain": "central.cisco.com",
-            "usr_lbl": "Server server1",
-            "dn": "DN123456",
-            "serial": "SN123",
-            "name": "TLV",
-            "version": "1.1.0",
-        },
-        "SN456": {
-            "domain": "central.cisco.com",
-            "usr_lbl": "Server server2",
-            "dn": "DN789012",
-            "serial": "SN456",
-            "name": "JLM",
-            "version": "1.2.0",
-        },
-    },
-    "location": {
-        "TLV": [
-            {
-                "domain": "central.cisco.com",
-                "usr_lbl": "Server server1",
-                "dn": "DN123456",
-                "serial": "SN123",
-                "name": "TLV",
-                "version": "1.1.0",
-            }
-        ],
-        "JLM": [
-            {
-                "domain": "central.cisco.com",
-                "usr_lbl": "Server server2",
-                "dn": "DN789012",
-                "serial": "SN456",
-                "name": "JLM",
-                "version": "1.2.0",
-            }
-        ],
-    },
-}
-
-MOCK_FIRMWARE_LIST = [
-    {"name": "4.2.1", "blade_bundle_version": "4.2.0", "rack_bundle_version": "4.2.0"},
-    {"name": "4.2.2", "blade_bundle_version": "4.2.1", "rack_bundle_version": "4.2.1"},
-    {"name": "4.2.3", "blade_bundle_version": "4.2.2", "rack_bundle_version": "4.2.2"},
-]
-
-
-async def search_server(criteria: str, query: str) -> Dict:
-    """
-    Search for a server using the specified criteria and query.
-    Can be used both as a module function and through the API.
-
-    Args:
-        criteria: The search criteria ('name', 'id', 'serial', 'location')
-        query: The search term
-
-    Returns:
-        Dict with status, data and response message
-    """
-    try:
-        criteria = {"serial": "serial_number", "id": "serial_number"}.get(
-            criteria, criteria
-        )
-        if (
-            criteria not in MOCK_SERVERS
-            or not isinstance(query, str)
-            or not query.strip()
-        ):
-            return {"status": "invalid", "response": "חסר סוג חיפוש או ערך תקין"}
-        if current_app.config.get("USE_FIXTURES", False):
-            if criteria in MOCK_SERVERS and query in MOCK_SERVERS[criteria]:
-                return {"status": "success", "data": MOCK_SERVERS[criteria][query]}
-
-            return {"status": "not_found", "response": "לא נמצא שרת"}
-
-        return update_firmware_server.lookup_server(criteria, query)
-    except ValueError:
-        return {"status": "invalid", "response": "ערך חיפוש לא תקין"}
-    except Exception as e:
-        logger.error(f"Error searching server: {str(e)}")
-        return {
-            "status": "error",
-            "error": str(e),
-            "response": "אירעה שגיאה בחיפוש השרת",
-        }
-
-
-async def get_firmware_versions() -> Dict:
-    """
-    Get available firmware versions for a server.
-    Can be used both as a module function and through the API.
-
-
-    Returns:
-        Dict with status, data and response message
-    """
-    try:
-        logger.info(f"Getting firmware versions")
-
-        if current_app.config.get("USE_FIXTURES", False):
-            versions = MOCK_FIRMWARE_LIST
-        else:
-            versions = update_firmware_server.get_firmware_list()
-
-        return {
-            "status": "success",
-            "data": versions,
-            "response": f"הגרסאות הזמינות הן: {', '.join(v['name'] for v in versions)}",
-        }
-    except Exception as e:
-        logger.error(f"Error getting firmware versions: {str(e)}")
-        return {
-            "status": "error",
-            "error": str(e),
-            "response": "אירעה שגיאה בקבלת גרסאות הקושחה",
-        }
-
-
 async def prepare_automation(automation_type: str, params: Dict) -> Dict:
     """
     Prepare server upgrade automation.
@@ -203,7 +76,6 @@ async def prepare_automation(automation_type: str, params: Dict) -> Dict:
         logger.error(f"Error preparing automation: {str(e)}")
         return {
             "status": "error",
-            "error": str(e),
             "response": "אירעה שגיאה בהכנת תהליך השדרוג",
         }
 
@@ -240,7 +112,6 @@ async def prepare_automation_api():
         return jsonify(
             {
                 "status": "error",
-                "error": str(e),
                 "response": "אירעה שגיאה בהכנת האוטומציה",
             }
         ), 500
@@ -251,7 +122,10 @@ async def start_automation_api():
     """API endpoint for starting automation"""
     data = request.get_json()
     status = current_app.automationManager.change_state(
-        data.get("instance_id"), "start", data.get("automation_type")
+        data.get("instance_id"),
+        "start",
+        data.get("automation_type"),
+        data.get("fingerprint"),
     )
     return jsonify(
         status="success",
@@ -274,9 +148,7 @@ async def search_server_api():
 
     except Exception as e:
         logger.error(f"API error searching server: {str(e)}")
-        return jsonify(
-            {"status": "error", "error": str(e), "response": "אירעה שגיאה בחיפוש"}
-        ), 500
+        return jsonify({"status": "error", "response": "אירעה שגיאה בחיפוש"}), 500
 
 
 @bp.route("/pull-fw-list-package", methods=["GET"])
@@ -288,9 +160,7 @@ async def get_firmware_versions_api():
 
     except Exception as e:
         logger.error(f"API error getting firmware versions: {str(e)}")
-        return jsonify(
-            {"status": "error", "error": str(e), "response": "אירעה שגיאה בקבלת גרסאות"}
-        ), 500
+        return jsonify({"status": "error", "response": "אירעה שגיאה בקבלת גרסאות"}), 500
 
 
 @bp.route("/list")
@@ -308,7 +178,7 @@ def get_automations():
         db.commit()
 
         user_automations = {
-            row["instance_id"]: dict(row) for row in cursor if row["isTracked"]
+            row["instance_id"]: serialize_job(row) for row in cursor if row["isTracked"]
         }
 
         return jsonify(user_automations)
@@ -351,3 +221,32 @@ def stop_automation():
 
     status = current_app.automationManager.change_state(instance_id, "stop")
     return jsonify(status=status), 202 if status == "stopping" else 200
+
+
+@bp.post("/<job>/preview")
+def preview(job):
+    return jsonify(current_app.automationManager.preview(job))
+
+
+@bp.post("/<job>/ack")
+def acknowledge_automation(job):
+    body = request.get_json()
+    current_app.automationManager.acknowledge(
+        job, body.get("fingerprint"), body.get("attempt"), body.get("wait_event")
+    )
+    return jsonify(status="acknowledged"), 202
+
+
+@bp.get("/<job>/events")
+def events(job):
+    db = get_db()
+    owned_job(db, job)
+    return jsonify(
+        [
+            dict(row)
+            for row in db.execute(
+                "SELECT id,attempt,phase,message,actor,created_at FROM automation_events WHERE instance_id=? ORDER BY id",
+                (job,),
+            )
+        ]
+    )

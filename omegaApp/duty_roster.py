@@ -1,10 +1,48 @@
-from flask import Blueprint, render_template, request, jsonify, Response
+import re
 import sqlite3
-from .db import get_db
-from flask import current_app, abort
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from flask import (
+    Blueprint,
+    Response,
+    abort,
+    current_app,
+    jsonify,
+    render_template,
+    request,
+)
+
 from . import roster_service as roster
+from .db import get_db
 
 bp = Blueprint("duty_roster", __name__, url_prefix="/duty-roster")
+
+
+def request_fields():
+    data = request.get_json()
+    if not isinstance(data, dict):
+        abort(400, "Expected a JSON object")
+    return data
+
+
+def member_fields():
+    data = request_fields()
+    for field in ("name", "employee_number"):
+        if not isinstance(data.get(field), str) or not data[field].strip():
+            abort(400, "Name and employee number are required")
+        data[field] = data[field].strip()
+    color = data.get("color", "#3498db")
+    if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        abort(400, "Expected a six-digit hex color")
+    data["color"] = color
+    return data
+
+
+def roster_today():
+    return datetime.now(
+        ZoneInfo(current_app.config.get("ROSTER_TZ", "Asia/Jerusalem"))
+    ).date()
 
 
 @bp.route("/")
@@ -13,218 +51,140 @@ def index():
     return render_template("duty_roster/index.html")
 
 
-@bp.route("/api/members", methods=["GET"])
+@bp.get("/api/members")
 def get_members():
-    """Get all team members"""
+    members = get_db().execute(
+        "SELECT * FROM team_members WHERE status='active' ORDER BY name"
+    )
+    return jsonify([dict(row) for row in members])
+
+
+@bp.post("/api/members", endpoint="add_member")
+@bp.put("/api/members/<int:id>", endpoint="update_member")
+def save_member(id=None):
+    data = member_fields()
+    values = (data["name"], data["employee_number"], data["color"])
+    db = get_db()
+    creating = id is None
     try:
-        db = get_db()
-        members = db.execute(
-            'SELECT * FROM team_members WHERE status = "active" ORDER BY name'
-        ).fetchall()
-        return jsonify([dict(member) for member in members])
-    except sqlite3.Error as e:
-        return jsonify({"error": str(e)}), 500
+        with db:
+            if creating:
+                id = db.execute(
+                    "INSERT INTO team_members(name, employee_number, color) VALUES (?, ?, ?)",
+                    values,
+                ).lastrowid
+            else:
+                changed = db.execute(
+                    """UPDATE team_members SET name=?, employee_number=?, color=?, updated_at=CURRENT_TIMESTAMP
+                       WHERE id=?""",
+                    (*values, id),
+                ).rowcount
+                if not changed:
+                    abort(404, "חבר הצוות לא נמצא")
+    except sqlite3.IntegrityError as error:
+        if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+            abort(400, "מספר העובד כבר קיים")
+        raise
+    return jsonify(
+        id=id, name=values[0], employee_number=values[1], color=values[2]
+    ), 201 if creating else 200
 
 
-@bp.route("/api/members", methods=["POST"])
-def add_member():
-    """Add a new team member"""
-    data = request.get_json()
-    if not data or "name" not in data or "employee_number" not in data:
-        return jsonify({"error": "Name and employee number are required"}), 400
-
-    try:
-        db = get_db()
-        color = data.get("color", "#3498db")  # Use default color if not provided
-        cursor = db.execute(
-            "INSERT INTO team_members (name, employee_number, color) VALUES (?, ?, ?)",
-            (data["name"], data["employee_number"], color),
-        )
-        db.commit()
-        return jsonify(
-            {
-                "id": cursor.lastrowid,
-                "name": data["name"],
-                "employee_number": data["employee_number"],
-                "color": color,
-            }
-        ), 201
-    except sqlite3.Error as e:
-        if "UNIQUE constraint failed" in str(e):
-            return jsonify({"error": "Employee number already exists"}), 400
-        return jsonify({"error": str(e)}), 500
-
-
-@bp.route("/api/members/<int:id>", methods=["DELETE"])
+@bp.delete("/api/members/<int:id>")
 def delete_member(id):
-    """Delete (deactivate) a team member and remove all their constraints and assignments"""
-    try:
-        db = get_db()
-
-        # First check if member exists
-        member = db.execute(
-            "SELECT id FROM team_members WHERE id = ?", (id,)
-        ).fetchone()
-        if not member:
-            return jsonify({"error": "Member not found"}), 404
-
-        # Delete all constraints for this member
-        db.execute("DELETE FROM member_constraints WHERE member_id = ?", (id,))
-
+    db = get_db()
+    with db:
+        changed = db.execute(
+            "UPDATE team_members SET status='inactive' WHERE id=?", (id,)
+        ).rowcount
+        if not changed:
+            abort(404, "חבר הצוות לא נמצא")
+        db.execute("DELETE FROM member_constraints WHERE member_id=?", (id,))
         db.execute(
-            "DELETE FROM duty_assignments WHERE member_id=? AND date>date('now','localtime')",
-            (id,),
+            "DELETE FROM duty_assignments WHERE member_id=? AND date>?",
+            (id, roster_today().isoformat()),
         )
-
-        # Finally, deactivate the member
-        db.execute('UPDATE team_members SET status = "inactive" WHERE id = ?', (id,))
-
-        db.commit()
-        return jsonify(
-            {
-                "message": "Member deactivated and all associated data deleted successfully"
-            }
-        ), 200
-    except sqlite3.Error as e:
-        return jsonify({"error": str(e)}), 500
+    return jsonify(message="חבר הצוות הושבת והשיבוצים העתידיים שלו נמחקו")
 
 
-@bp.route("/api/members/<int:id>", methods=["PUT"])
-def update_member(id):
-    """Update a team member"""
-    data = request.get_json()
-    if not data or "name" not in data or "employee_number" not in data:
-        return jsonify({"error": "Name and employee number are required"}), 400
-
-    try:
-        db = get_db()
-        color = data.get("color", "#3498db")  # Use default color if not provided
-        cursor = db.execute(
-            "UPDATE team_members SET name = ?, employee_number = ?, color = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (data["name"], data["employee_number"], color, id),
-        )
-        if not cursor.rowcount:
-            abort(404)
-        db.commit()
-        return jsonify(
-            {
-                "id": id,
-                "name": data["name"],
-                "employee_number": data["employee_number"],
-                "color": color,
-            }
-        )
-    except sqlite3.Error as e:
-        if "UNIQUE constraint failed" in str(e):
-            return jsonify({"error": "Employee number already exists"}), 400
-        return jsonify({"error": str(e)}), 500
-
-
-@bp.route("/api/constraints", methods=["GET"])
+@bp.get("/api/constraints")
 def get_constraints():
-    """Get constraints for all members or a specific member"""
-    member_id = request.args.get("member_id")
-    try:
-        db = get_db()
-        if member_id:
-            constraints = db.execute(
-                '''SELECT c.*, m.name as member_name 
-                   FROM member_constraints c 
-                   JOIN team_members m ON c.member_id = m.id 
-                   WHERE c.member_id = ? AND m.status = "active"''',
-                (member_id,),
-            ).fetchall()
-        else:
-            constraints = db.execute(
-                '''SELECT c.*, m.name as member_name 
-                   FROM member_constraints c 
-                   JOIN team_members m ON c.member_id = m.id 
-                   WHERE m.status = "active"'''
-            ).fetchall()
-        return jsonify([dict(constraint) for constraint in constraints])
-    except sqlite3.Error as e:
-        return jsonify({"error": str(e)}), 500
+    sql = """SELECT c.*, m.name AS member_name FROM member_constraints c
+             JOIN team_members m ON m.id=c.member_id WHERE m.status='active'"""
+    params = ()
+    if "member_id" in request.args:
+        sql += " AND c.member_id=?"
+        params = (roster.bounded_int(request.args["member_id"], 2**31 - 1),)
+    return jsonify([dict(row) for row in get_db().execute(sql, params)])
 
 
 @bp.route("/api/constraints", methods=["POST"])
 def add_constraint():
     """Add a new constraint for a team member"""
-    data = request.get_json()
+    data = request_fields()
     required_fields = ["member_id", "constraint_type", "is_available"]
     if not all(field in data for field in required_fields):
-        return jsonify({"error": "Missing required fields"}), 400
+        abort(400, "חסרים שדות חובה")
 
-    if data["constraint_type"] not in {"fixed", "date"} or data["is_available"] not in (
-        True,
-        False,
-        0,
-        1,
+    kind = data["constraint_type"]
+    if (
+        kind not in ("fixed", "date")
+        or type(data["is_available"]) not in (bool, int)
+        or data["is_available"] not in (0, 1)
     ):
         abort(400, "Invalid constraint")
-    if data["constraint_type"] == "date":
-        roster.parse_date(data.get("specific_date"))
-    elif data.get("day_of_week") not in range(7):
-        abort(400, "Invalid weekday")
-    if data["constraint_type"] == "fixed" and "day_of_week" not in data:
-        return jsonify({"error": "day_of_week is required for fixed constraints"}), 400
-    elif data["constraint_type"] == "date" and "specific_date" not in data:
-        return jsonify({"error": "specific_date is required for date constraints"}), 400
+    member_id = roster.bounded_int(data["member_id"], 2**31 - 1)
+    weekday, specific_date = None, None
+    if kind == "date":
+        specific_date = roster.parse_date(data.get("specific_date")).isoformat()
+    else:
+        weekday = data.get("day_of_week")
+        if type(weekday) is not int or weekday not in range(7):
+            abort(400, "Invalid weekday")
 
-    try:
-        db = get_db()
+    if data.get("reason") is not None and not isinstance(data["reason"], str):
+        abort(400, "Expected a text reason")
+
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
 
         # Check if member exists and is active
         member = db.execute(
             'SELECT id FROM team_members WHERE id = ? AND status = "active"',
-            (data["member_id"],),
+            (member_id,),
         ).fetchone()
 
         if not member:
-            return jsonify({"error": "Invalid or inactive member ID"}), 400
+            abort(400, "חבר הצוות אינו פעיל או אינו קיים")
 
         cursor = db.execute(
             """INSERT INTO member_constraints
                (member_id, constraint_type, day_of_week, specific_date, is_available, reason)
                VALUES (?, ?, ?, ?, ?, ?)""",
             (
-                data["member_id"],
-                data["constraint_type"],
-                data.get("day_of_week"),
-                data.get("specific_date"),
+                member_id,
+                kind,
+                weekday,
+                specific_date,
                 data["is_available"],
                 data.get("reason"),
             ),
         )
-        db.commit()
-        return jsonify({"id": cursor.lastrowid}), 201
-    except sqlite3.Error as e:
-        return jsonify({"error": str(e)}), 500
+        conflicts = roster.constraint_conflicts(db, cursor.lastrowid)
+    return jsonify(id=cursor.lastrowid, conflicts=conflicts), 201
 
 
-@bp.route("/api/constraints/<int:id>", methods=["DELETE"])
+@bp.delete("/api/constraints/<int:id>")
 def delete_constraint(id):
-    """Delete a constraint and remove associated duty assignments if it was a positive availability constraint"""
-    try:
-        db = get_db()
-
-        # First get the constraint details
-        constraint = db.execute(
-            """SELECT member_id, constraint_type, specific_date, day_of_week, is_available
-               FROM member_constraints WHERE id = ?""",
-            (id,),
-        ).fetchone()
-
-        if not constraint:
-            return jsonify({"error": "Constraint not found"}), 404
-
-        # Now delete the constraint
-        db.execute("DELETE FROM member_constraints WHERE id = ?", (id,))
-        db.commit()
-        return jsonify(
-            {"message": "Constraint and associated assignments deleted successfully"}
-        ), 200
-    except sqlite3.Error as e:
-        return jsonify({"error": str(e)}), 500
+    db = get_db()
+    with db:
+        removed = db.execute(
+            "DELETE FROM member_constraints WHERE id=?", (id,)
+        ).rowcount
+        if not removed:
+            abort(404, "האילוץ לא נמצא")
+    return jsonify(message="האילוץ נמחק")
 
 
 @bp.get("/api/assignments")
@@ -233,20 +193,26 @@ def list_assignments():
     days = roster.bounded_int(
         request.args.get("days", 7 if request.path.endswith("/roster") else 31), 3660
     )
-    return jsonify(roster.assignments(get_db(), *roster.date_range(request.args, days)))
+    return jsonify(
+        roster.assignments(
+            get_db(), *roster.date_range(request.args, days, today=roster_today())
+        )
+    )
 
 
 @bp.post("/api/assignments")
 @bp.post("/api/roster")
 def assign():
-    data = request.get_json()
+    data = request_fields()
     day = roster.parse_date(data.get("date")).isoformat()
     member = roster.bounded_int(data.get("member_id"), 2**31 - 1)
+    if not isinstance(data.get("notes", ""), str):
+        abort(400, "Expected text notes")
     db = get_db()
     with db:
         db.execute("BEGIN IMMEDIATE")
-        available, preferred = roster.candidates(db, day)
-        if member not in (preferred or available):
+        available, _ = roster.candidates(db, day)
+        if member not in available:
             abort(409, "התורן אינו זמין בתאריך שנבחר")
         exists = db.execute(
             "SELECT id FROM duty_assignments WHERE date=?", (day,)
@@ -273,7 +239,7 @@ def delete_assignment(day):
 
 @bp.post("/api/assignments/delete-range")
 def delete_assignments_range():
-    period = roster.month_range(request.get_json())
+    period = roster.month_range(request_fields())
     db = get_db()
     with db:
         db.execute("DELETE FROM duty_assignments WHERE date BETWEEN ? AND ?", period)
@@ -282,7 +248,7 @@ def delete_assignments_range():
 
 @bp.post("/api/roster/auto-schedule")
 def auto_schedule():
-    period = roster.month_range(request.get_json())
+    period = roster.month_range(request_fields())
     db = get_db()
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -307,11 +273,21 @@ def export_outlook():
     period = (
         roster.month_range(request.args)
         if request.path.endswith("/month")
-        else roster.date_range(request.args)
+        else roster.date_range(request.args, today=roster_today())
+    )
+    db = get_db()
+    calendar_id = (
+        current_app.config.get("ROSTER_CALENDAR_ID")
+        or db.execute(
+            "SELECT value FROM roster_settings WHERE key='calendar_id'"
+        ).fetchone()[0]
     )
     content = roster.calendar_bytes(
-        roster.assignments(get_db(), *period),
+        roster.assignments(db, *period),
         current_app.config.get("ROSTER_TZ", "Asia/Jerusalem"),
+        calendar_id,
+        current_app.config.get("ROSTER_SHIFT_START", "08:00"),
+        current_app.config.get("ROSTER_SHIFT_END", "20:00"),
     )
     return Response(
         content,

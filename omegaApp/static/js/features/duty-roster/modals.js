@@ -1,3 +1,12 @@
+export function escapeText(value) {
+    return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
+export function memberColor(value) {
+    return /^#[0-9a-f]{6}$/i.test(value) ? value : '#3498db';
+}
+
 // Utility function to create modal content
 function createModalContent(content) {
     return `
@@ -37,15 +46,15 @@ export const DutyRosterModals = {
             <form id="memberForm" class="form">
                 <div class="form-group">
                     <label for="memberName">שם מלא</label>
-                    <input type="text" id="memberName" class="form-control" value="${member.name}" required>
+                    <input type="text" id="memberName" class="form-control" value="${escapeText(member.name)}" required>
                 </div>
                 <div class="form-group">
                     <label for="employeeNumber">מספר עובד</label>
-                    <input type="text" id="employeeNumber" class="form-control" value="${member.employee_number}" required>
+                    <input type="text" id="employeeNumber" class="form-control" value="${escapeText(member.employee_number)}" required>
                 </div>
                 <div class="form-group">
                     <label for="memberColor">צבע מזהה</label>
-                    <input type="color" id="memberColor" class="form-control" value="${member.color || '#3498db'}">
+                    <input type="color" id="memberColor" class="form-control" value="${memberColor(member.color)}">
                 </div>
                 <div class="form-actions">
                     <button type="button" class="btn btn-secondary" data-action="cancel">ביטול</button>
@@ -74,7 +83,7 @@ export const DutyRosterModals = {
                             ${weekDays.map((day, i) => `
                                 <label class="weekday-option">
                                     <input type="checkbox" value="${i}">
-                                    <span>${day}</span>
+                                    <span>${escapeText(day)}</span>
                                 </label>
                             `).join('')}
                         </div>
@@ -95,7 +104,7 @@ export const DutyRosterModals = {
                 <div class="form-group">
                     <label for="isAvailable">זמינות</label>
                     <select id="isAvailable" class="form-control" required>
-                        <option value="1">זמין לתורנות</option>
+                        <option value="1">מעדיף תורנות</option>
                         <option value="0">לא זמין לתורנות</option>
                     </select>
                 </div>
@@ -118,7 +127,7 @@ export const DutyRosterModals = {
         
         return createModalContent(`
             <div class="constraints-editor">
-                <h4>${member.name} - הגדרת אילוצים</h4>
+                <h4>${escapeText(member.name)} - הגדרת אילוצים</h4>
                 
                 <div class="current-constraints">
                     <h5>אילוצים קיימים</h5>
@@ -133,14 +142,14 @@ export const DutyRosterModals = {
                                         <span class="constraint-details">
                                             ${c.constraint_type === 'fixed' 
                                                 ? `יום ${['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'][c.day_of_week]}`
-                                                : `תאריך ${c.specific_date}`
+                                                : `תאריך ${escapeText(c.specific_date)}`
                                             }
                                         </span>
                                         <span class="constraint-availability">
-                                            ${c.is_available ? '✓ זמין' : '✗ לא זמין'}
+                                            ${c.is_available ? '✓ מעדיף תורנות' : '✗ לא זמין'}
                                         </span>
                                     </div>
-                                    <button type="button" class="btn-icon" data-action="delete" data-constraint-id="${c.id}">
+                                    <button type="button" class="btn-icon" aria-label="מחק אילוץ" data-action="delete" data-constraint-id="${escapeText(c.id)}">
                                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                             <path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
                                         </svg>
@@ -152,7 +161,7 @@ export const DutyRosterModals = {
                 </div>
 
                 <form id="constraintForm" class="form">
-                    <input type="hidden" name="member_id" value="${member.id}">
+                    <input type="hidden" name="member_id" value="${escapeText(member.id)}">
                     <div class="form-group">
                         <label for="constraintType">הוסף אילוץ חדש</label>
                         <select id="constraintType" name="constraint_type" class="form-control" required>
@@ -163,8 +172,8 @@ export const DutyRosterModals = {
 
                     <div id="fixedConstraintFields" class="constraint-fields">
                         <div class="form-group">
-                            <label>יום בשבוע</label>
-                            <select name="day_of_week" class="form-control">
+                            <label for="rosterWeekday">יום בשבוע</label>
+                            <select id="rosterWeekday" name="day_of_week" class="form-control">
                                 <option value="0">ראשון</option>
                                 <option value="1">שני</option>
                                 <option value="2">שלישי</option>
@@ -186,7 +195,7 @@ export const DutyRosterModals = {
                     <div class="form-group">
                         <label for="isAvailable">זמינות</label>
                         <select id="isAvailable" name="is_available" class="form-control" required>
-                            <option value="1">זמין לתורנות</option>
+                            <option value="1">מעדיף תורנות</option>
                             <option value="0">לא זמין לתורנות</option>
                         </select>
                     </div>
@@ -201,26 +210,30 @@ export const DutyRosterModals = {
                         <button type="submit" class="btn btn-primary" data-action="save">הוסף אילוץ</button>
                     </div>
                 </form>
-                </script>
             </div>
         `);
     },
 
     // Assignment management modals
-    assignDuty(date, members) {
+    assignDuty(date, members, assignment) {
+        const choices = [...members];
+        if (assignment && !choices.some(member => member.id === assignment.member_id)) {
+            choices.push({ id: assignment.member_id, name: assignment.member_name, isAvailable: false });
+        }
         return `
+            ${assignment?.has_conflict ? '<p role="status">התורן המשובץ אינו זמין. אפשר לבחור תורן חלופי או למחוק את השיבוץ.</p>' : ''}
             <form id="assignmentForm" class="form" data-action="submit">
                 <div class="form-group">
                     <label for="memberId">בחר תורן</label>                    <select id="memberId" name="memberId" class="form-control">
                         <option value="">-- בחר חבר צוות (ריק למחיקת שיבוץ) --</option>
-                        ${members.map(m => `
-                            <option value="${m.id}">${m.name}</option>
+                        ${choices.map(m => `
+                            <option value="${escapeText(m.id)}" ${m.id === assignment?.member_id ? 'selected' : ''} ${m.isAvailable === false ? 'disabled' : ''}>${escapeText(m.name)}</option>
                         `).join('')}
                     </select>
                 </div>
                 <div class="form-group">
                     <label for="notes">הערות</label>
-                    <textarea id="notes" name="notes" class="form-control"></textarea>
+                    <textarea id="notes" name="notes" class="form-control">${escapeText(assignment?.notes || '')}</textarea>
                 </div>
                 <div class="form-actions">
                     <button type="button" class="btn btn-secondary" data-action="cancel">ביטול</button>
@@ -234,7 +247,7 @@ export const DutyRosterModals = {
     confirm(message) {
         return createModalContent(`
             <div class="confirmation-dialog">
-                <p>${message}</p>
+                <p>${escapeText(message)}</p>
                 <div class="form-actions">
                     <button type="button" class="btn btn-secondary" data-action="cancel">ביטול</button>
                     <button type="button" class="btn btn-primary" data-action="confirm">אישור</button>

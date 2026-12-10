@@ -69,9 +69,11 @@
                     <th>סיווג</th>
                     <th>תאריך יצירה</th>
                     <th>תאריך עדכון</th>
+                    <th>מצב סנכרון</th>
+                    <th>נראה לאחרונה במלאי</th>
                 </tr>
             </thead>
-            <tbody id="panels-table">
+            <tbody id="panels-table" data-can-edit="{{ allowed('panels.edit')|int }}" data-can-reserve="{{ allowed('panels.reserve')|int }}">
             </tbody>
         </table>
     </div>
@@ -202,12 +204,11 @@
         </div>
     </div>
 
+    {% if allowed('panels.sync') %}
     <div id="red-pull-panel-link">
-        <div id="pull-panel-link" style=" text-decoration: none; color: black">משיכת כל
-            הנתונים מהDCIM - לא ללחוץ!</a>
-        </div>
-
+        <button type="button" id="pull-panel-link">עדכון מלאי הפאנלים מ־IT Advisor</button>
     </div>
+    {% endif %}
 
     <div id="portsStatusModal" class="modal">
         <div class="modal-content">

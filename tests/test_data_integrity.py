@@ -90,15 +90,17 @@ def test_conflicting_constraints_counters_and_calendar(client, app):
 def test_atomic_reservation_and_retry(app, client):
     with app.app_context(), get_db() as db:
         db.executemany(
-            """INSERT INTO panels(dcim_id,destination,how_many_ports_remain,status)
-            VALUES (?,'B','B: 1','True')""",
-            [("p_a",), ("p_b",)],
+            """INSERT INTO panels(dcim_id,rack,destination,how_many_ports_remain,status,room,interface)
+            VALUES (?,?,?,?,'True','X','RJ')""",
+            [("p_a", "A", "B", "B: 1"), ("p_b", "B", "C", "C: 1")],
         )
 
     def body(key, ids):
         return {
             "requestId": key,
-            "steps": [{"panelId": p, "destination": "B"} for p in ids],
+            "steps": [
+                {"panelId": p, "destination": "C" if p == "p_b" else "B"} for p in ids
+            ],
             "count": 1,
         }
 
@@ -120,7 +122,7 @@ def test_atomic_reservation_and_retry(app, client):
         db = get_db()
         assert [
             r[0] for r in db.execute("SELECT how_many_ports_remain FROM panels")
-        ] == ["B: 0"] * 2
+        ] == ["B: 0", "C: 0"]
         assert db.execute("SELECT count(*) FROM panel_sync").fetchone()[0] == 2
         init_db()
         assert db.execute("SELECT count(*) FROM reservations").fetchone()[0] == 1
@@ -174,10 +176,14 @@ def test_panel_edit_revision_and_deferred_sync(app, client, monkeypatch):
     )
     assert client.get(path).json["name"] == "changed"
     api = Mock()
+    api.return_value.json.return_value = {"id": "p", "name": "initial"}
+    api.return_value.headers = {}
     monkeypatch.setattr(app.extensions["dcim_transport"], "asset", api)
     with app.app_context():
         assert deliver("p")
         assert deliver("p")
-    api.assert_called_once_with(
+    assert api.call_count == 2
+    assert api.call_args_list[0].args == ("p",)
+    api.assert_called_with(
         "p", "PATCH", json=[{"op": "add", "path": "/name", "value": "changed"}]
     )

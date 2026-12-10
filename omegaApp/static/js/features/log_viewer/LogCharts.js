@@ -1,5 +1,5 @@
 import { ChartContainer } from '../dashboard/charts/components/ChartContainer.js';
-import { DataTransformer } from '../dashboard/charts/data/DataTransformer.js';
+export const logHeader = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):[\d:,.]+)? - [^\n]+? - ([A-Z]+) - /;
 
 export class LogCharts {
     constructor() {
@@ -49,14 +49,10 @@ export class LogCharts {
             DEBUG: 0
         };
 
-        // Count occurrences of each severity
-        Object.values(logData || {}).flat().forEach(log => {
-            Object.keys(severityCounts).forEach(severity => {
-                if (log.includes(` - ${severity} - `)) {
-                    severityCounts[severity]++;
-                }
-            });
-        });
+        for (const log of Object.values(logData).flat()) {
+            const severity = log.match(logHeader)?.[3];
+            if (Object.hasOwn(severityCounts, severity)) severityCounts[severity]++;
+        }
 
         return {
             labels: Object.keys(severityCounts),
@@ -73,66 +69,21 @@ export class LogCharts {
     }
 
     prepareTimelineData(logData) {
-        const timeData = {};
-        const now = new Date();
-        
-        // Initialize last 24 hours with 0
-        for (let i = 23; i >= 0; i--) {
-            const hour = new Date(now - i * 3600000);
-            const hourStr = hour.getHours().toString().padStart(2, '0') + ':00';
-            timeData[hourStr] = 0;
+        const counts = new Map();
+        const daily = Object.keys(logData).length > 1;
+        for (const log of Object.values(logData).flat()) {
+            const parsed = log.match(logHeader);
+            if (!parsed) continue;
+            const [, day, hour] = parsed;
+            const bucket = daily || !hour ? day : `${day} ${hour}:00`;
+            counts.set(bucket, (counts.get(bucket) || 0) + 1);
         }
-
-        // Debug: Print first log to see format
-        const firstLog = Object.values(logData || {}).flat()[0];
-        console.log('First log format:', firstLog);
-
-        let parsedCount = 0;
-        let errorCount = 0;
-
-        // Count logs per hour
-        Object.values(logData || {}).flat().forEach(log => {
-            try {
-                // Try different date formats
-                let logTime = null;
-                
-                // Format: YYYY-MM-DD HH:mm:ss,SSS
-                const match1 = log.match(/(\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2},\d{3})/);
-                if (match1) {
-                    logTime = new Date(match1[1].replace(',', '.'));
-                }
-                
-                // Format: [YYYY-MM-DD HH:mm:ss]
-                const match2 = log.match(/\[(\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2})\]/);
-                if (match2 && !logTime) {
-                    logTime = new Date(match2[1]);
-                }
-                
-                // Format: YYYY-MM-DD HH:mm:ss
-                const match3 = log.match(/(\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2})/);
-                if (match3 && !logTime) {
-                    logTime = new Date(match3[1]);
-                }
-
-                if (logTime && logTime >= new Date(now - 24 * 3600000)) {
-                    const hourStr = logTime.getHours().toString().padStart(2, '0') + ':00';
-                    timeData[hourStr]++;
-                    parsedCount++;
-                }
-            } catch (error) {
-                errorCount++;
-                console.error('Error parsing log time:', error, 'Log:', log);
-            }
-        });
-
-        console.log(`Timeline stats: Parsed ${parsedCount} logs, ${errorCount} errors`);
-        console.log('Timeline data:', timeData);
-
+        const labels = [...counts.keys()].sort();
         return {
-            labels: Object.keys(timeData),
+            labels,
             datasets: [{
-                label: 'מספר לוגים',
-                data: Object.values(timeData),
+                label: 'מספר אירועים בתוצאות החיפוש (UTC)',
+                data: labels.map(label => counts.get(label)),
                 fill: true,
                 tension: 0.4,
                 borderColor: '#3182ce',

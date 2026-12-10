@@ -9,6 +9,7 @@ from flask import (
 )
 from typing import Dict, Optional, Tuple
 from .dcim_client import DCIMClient
+from .inventory_fields import number
 from ..logger_manager import LoggerManager
 
 logger = LoggerManager().get_logger()
@@ -95,45 +96,27 @@ class ServerManager:
                 logger.info("Using mock data for search")
                 return self._mock_search_servers(query, search_type)
 
-            # Production code using DCIM
-            servers = [
-                self.dcim_client.get_asset_details(row["id"])
-                for row in self.dcim_client.iter_assets(search_type, query)
-            ]
-
-            if not servers:
-                return f"לא נמצאו {search_type}ים התואמים לחיפוש", None
-
-            filtered_servers = {}
-            for server in servers:
-                if (
-                    query.lower() in server.get("name", "").lower()
-                    or query.lower() in server.get("serialNumber", "").lower()
-                ):
-                    server_id = server["id"]
-                    basic_data = {
-                        "id": server_id,
-                        "type": search_type,
-                        "name": server.get("name"),
-                        "parentName": server.get("parent", {}).get("name"),
-                    }
-
-                    # Add specific fields based on type
-                    if search_type == "server":
-                        basic_data["rackName"] = server.get("rack", {}).get("name")
-                    else:  # rack
-                        basic_data["row"] = server.get("row")
-
-                    filtered_servers[server_id] = {
-                        "basic_data": basic_data,
-                        "data": server,
-                    }
-
-                    if include_power_data:
-                        power_data = self._extract_power_data(server)
-                        filtered_servers[server_id]["power_consumer"] = power_data
-
-            return None, filtered_servers if filtered_servers else None
+            client = self.dcim_client
+            results = {}
+            for item in client.iter_assets(search_type, query):
+                asset_id = item["id"]
+                detail = client.get_asset_details(asset_id)
+                basic = {**item, "id": asset_id, "type": search_type}
+                for key in ("rack", "parent"):
+                    source = detail.get(key)
+                    if isinstance(source, dict):
+                        basic[key + "Name"] = source.get("name") or basic.get(
+                            key + "Name"
+                        )
+                basic["row"] = detail.get("row", basic.get("row"))
+                results[asset_id] = {"basic_data": basic, "data": detail}
+                if include_power_data:
+                    results[asset_id]["power_consumer"] = extract_power(detail)
+            return (
+                (None, results)
+                if results
+                else (f"לא נמצאו {search_type}ים התואמים לחיפוש", None)
+            )
 
         except Exception as e:
             logger.error(f"Error in search_servers: {str(e)}")
@@ -187,17 +170,15 @@ class ServerManager:
         logger.info(f"Found {len(filtered_servers)} matching {search_type}s")
         return None, filtered_servers
 
-    def _extract_power_data(self, server_data: Dict) -> Dict:
-        """
-        Extract power consumption data from server data
-        :param server_data: Server data dictionary
-        :return: Dictionary with power consumption information
-        """
-        power_consumer = server_data.get("powerConsumer", {})
-        return {
-            "estimatedLoad": power_consumer.get("estimatedLoad"),
-            "max": power_consumer.get("nameplate"),
-        }
+
+def extract_power(asset):
+    power = asset.get("powerConsumer")
+    if not isinstance(power, dict):
+        power = {}
+    return {
+        "estimatedLoad": number(power.get("estimatedLoad")),
+        "max": number(power.get("nameplate")),
+    }
 
 
 # Create a single instance of ServerManager

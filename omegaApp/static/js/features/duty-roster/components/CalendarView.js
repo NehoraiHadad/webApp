@@ -1,6 +1,6 @@
 import { DateUtils } from '../utils/DateUtils.js';
 import { NotificationManager } from '../utils/NotificationManager.js';
-import { DutyRosterModals } from '../modals.js';
+import { DutyRosterModals, escapeText, memberColor } from '../modals.js';
 
 export class CalendarView {
     constructor(stateManager, dialogManager) {
@@ -35,31 +35,34 @@ export class CalendarView {
         // Calculate total days to display
         const totalDays = Math.round((lastDayOfCalendar - firstDayOfCalendar) / (1000 * 60 * 60 * 24)) + 1;
 
+        const today = this.stateManager.formatDate(this.stateManager.today());
         for (let i = 0; i < totalDays; i++) {
             const date = new Date(firstDayOfCalendar);
             date.setDate(firstDayOfCalendar.getDate() + i);
             const className = (date.getMonth() === month) ? 'current-month' : 'adjacent-month';
-            calendarHtml += this.renderDay(date, className);
+            calendarHtml += this.renderDay(date, className, today);
         }
 
         calendar.innerHTML = calendarHtml;
         this.setupEventListeners(calendar);
     }
 
-    renderDay(date, className) {
+    renderDay(date, className, today) {
         // נרמול התאריך לשעה 12 בצהריים כדי להימנע מבעיות אזור זמן
         const normalizedDate = new Date(date);
         normalizedDate.setHours(12, 0, 0, 0);
         const dateStr = this.stateManager.formatDate(normalizedDate);
         const { positive, negative } = this.stateManager.getDateConstraints(normalizedDate);
         
-        const regularAssignment = this.stateManager.assignments.find(a => a.date === dateStr);
-        const assignedMember = regularAssignment ? 
-            this.stateManager.getMember(regularAssignment.member_id) : 
-            (positive.length > 0 ? this.stateManager.getMember(positive[0].member_id) : null);
-        
-        const isToday = DateUtils.isToday(normalizedDate);
-        const isPositiveConstraint = assignedMember && positive.some(c => c.member_id === assignedMember.id);
+        const assignment = this.stateManager.assignments.find(row => row.date === dateStr);
+        const assignedMember = assignment && (this.stateManager.getMember(assignment.member_id) || {
+            id: assignment.member_id,
+            name: assignment.member_name
+        });
+
+        const isToday = dateStr === today;
+        const conflict = assignment?.has_conflict;
+        const isPositiveConstraint = !conflict && assignedMember && positive.some(c => c.member_id === assignedMember.id);
         const isAdjacentMonth = className === 'adjacent-month';
         
         // Prepare tooltip text
@@ -71,15 +74,18 @@ export class CalendarView {
                  ${isPositiveConstraint ? 'positive-constraint' : ''} 
                  ${negative.length ? 'negative-constraint' : ''} ${className ? ` ${className}` : ''}"
                  data-date="${dateStr}"
-                 ${tooltipText ? `title="${tooltipText}"` : ''}>
-                <span class="day-number">${date.getDate()}</span>
+                 ${tooltipText ? `title="${escapeText(tooltipText)}"` : ''}>
+                ${isAdjacentMonth ? `<span class="day-number">${date.getDate()}</span>` : `
+                <button type="button" class="day-number edit-assignment" id="edit-duty-${dateStr}"
+                    aria-label="עריכת שיבוץ ליום ${dateStr}${conflict ? ', התורן אינו זמין' : ''}">${date.getDate()}</button>`}
+                ${conflict ? '<span class="assignment-conflict">התורן אינו זמין · נדרש עדכון</span>' : ''}
                 ${assignedMember ? `
                     <div class="day-member ${isPositiveConstraint ? 'positive-constraint' : ''}" 
-                         style="background-color: ${assignedMember.color || '#3498db'}; color: white;">
-                        ${assignedMember.name}
+                         style="background-color: ${memberColor(assignedMember.color)}; color: white;">
+                        ${escapeText(assignedMember.name)}
                         ${isPositiveConstraint ? '<span class="positive-badge">✓</span>' : ''}
                         ${!isAdjacentMonth ? `
-                            <button class="btn-icon delete-assignment" title="מחק שיבוץ" data-date="${dateStr}">
+                            <button class="btn-icon delete-assignment" id="delete-duty-${dateStr}" aria-label="מחיקת שיבוץ ליום ${dateStr}" title="מחק שיבוץ" data-date="${dateStr}">
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
                                     <path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
                                 </svg>
@@ -97,46 +103,13 @@ export class CalendarView {
             </div>`;
     }
 
-    async handleAutomaticAssignment(dateStr, memberId) {
-        try {
-            // Check if this date is in the current month
-            const date = new Date(dateStr);
-            const currentYear = this.stateManager.currentDate.getFullYear();
-            const currentMonth = this.stateManager.currentDate.getMonth();
-            const dateYear = date.getFullYear();
-            const dateMonth = date.getMonth();
-            
-            if (dateYear !== currentYear || dateMonth !== currentMonth) {
-                // This is an adjacent month day, don't allow automatic assignment
-                return;
-            }
-
-            const memberName = this.stateManager.getMember(memberId)?.name || 'חבר צוות';
-            await this.stateManager.updateAssignment(
-                dateStr, 
-                memberId, 
-                `שיבוץ אוטומטי - ${memberName} זמין לתאריך זה`
-            );
-        } catch (error) {
-            console.error('Error creating automatic assignment:', error);
-            const errorMessage = error.message.includes('<!doctype') ? 
-                'שגיאת שרת פנימית. אנא נסה שנית מאוחר יותר.' : 
-                error.message;
-            
-            NotificationManager.showNotification(
-                `שגיאה בשיבוץ אוטומטי: ${errorMessage}`,
-                'error'
-            );
-        }
-    }
-
     getConstraintsTooltip(positive, negative) {
         const tooltipParts = [];
         if (positive.length) {
             const members = positive
                 .map(c => this.stateManager.getMember(c.member_id)?.name)
                 .filter(Boolean);
-            tooltipParts.push(`זמינים: ${members.join(', ')}`);
+            tooltipParts.push(`מעדיפים תורנות: ${members.join(', ')}`);
         }
         if (negative.length) {
             const members = negative
@@ -153,7 +126,7 @@ export class CalendarView {
             day.addEventListener('click', (event) => {
                 // אם לחצו על כפתור המחיקה, לא נפתח את הדיאלוג
                 if (!event.target.closest('.delete-assignment')) {
-                    this.showDayAssignments(new Date(day.dataset.date));
+                    this.showDayAssignments(DateUtils.localDay(day.dataset.date));
                 }
             });
         });
@@ -163,13 +136,13 @@ export class CalendarView {
             btn.addEventListener('click', async (event) => {
                 event.stopPropagation(); // מונע פתיחת דיאלוג השיבוץ
                 const date = btn.dataset.date;
-                const dateObj = new Date(date);
+                const dateObj = DateUtils.localDay(date);
                 const memberName = this.stateManager.assignments.find(a => a.date === date)?.member_name || 'התורן';
                 
                 const confirmed = await this.dialogManager.showModal(
                     'מחיקת שיבוץ',
                     `<div class="confirmation-dialog">
-                        <p>האם אתה בטוח שברצונך למחוק את השיבוץ של ${memberName} מתאריך ${dateObj.toLocaleDateString('he-IL')}?</p>
+                        <p>האם אתה בטוח שברצונך למחוק את השיבוץ של ${escapeText(memberName)} מתאריך ${dateObj.toLocaleDateString('he-IL')}?</p>
                         <div class="form-actions">
                             <button type="button" class="btn btn-secondary" data-action="cancel">ביטול</button>
                             <button type="button" class="btn btn-danger" data-action="confirm">מחק</button>
@@ -212,12 +185,12 @@ export class CalendarView {
             isAvailable: this.stateManager.isMemberAvailable(member.id, normalizedDate)
         }));
 
+        const dateStr = this.stateManager.formatDate(normalizedDate);
+        const assignment = this.stateManager.assignments.find(row => row.date === dateStr);
         const result = await this.dialogManager.showModal(
             'שיבוץ תורן',
-            DutyRosterModals.assignDuty(normalizedDate, members)
+            DutyRosterModals.assignDuty(normalizedDate, members, assignment)
         );
-        
-        const dateStr = this.stateManager.formatDate(normalizedDate);
 
         if (result) {
             try {
@@ -225,7 +198,7 @@ export class CalendarView {
                     // אם נבחר תורן חדש
                     await this.stateManager.updateAssignment(dateStr, result.memberId, result.notes);
                     NotificationManager.showNotification('השיבוץ נשמר בהצלחה', 'success');
-                } else {
+                } else if (assignment) {
                     // אם לא נבחר תורן (מחיקת שיבוץ)
                     await this.stateManager.deleteAssignment(dateStr);
                     NotificationManager.showNotification('השיבוץ נמחק בהצלחה', 'success');

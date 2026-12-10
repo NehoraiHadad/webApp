@@ -59,15 +59,17 @@ export default class ServerDashboard {
                 <div class="dashboard-stats">
                     <div class="stat-item">
                         <span class="stat-label">שרתים פעילים</span>
-                        <span class="stat-value" id="activeServers">18</span>
+                        <span class="stat-value" id="activeServers">—</span>
                     </div>
                     <div class="stat-item">
                         <span class="stat-label">צריכת חשמל כוללת</span>
-                        <span class="stat-value" id="totalPower">8460W</span>
+                        <span class="stat-value" id="totalPower">—</span>
                     </div>
                 </div>
             </div>
 
+            <p id="inventoryStatus" role="status"></p>
+            <p id="inventoryBatchProgress" role="status"></p>
             <div class="dashboard-content">
                 <div id="serversGrid" class="servers-grid"></div>
                 <div id="serverDetails" class="server-details hidden"></div>
@@ -117,7 +119,9 @@ export default class ServerDashboard {
                 this.showLoading();
             }
             
-            const servers = await ServerDashboardService.getAllServers();
+            const {rows: servers, snapshot} = await ServerDashboardService.getAllServers();
+            this.snapshot = snapshot;
+            this.analyticsData = null;
             
             if (Array.isArray(servers)) {
                 this.servers = servers;
@@ -142,18 +146,19 @@ export default class ServerDashboard {
             }
         });
 
-        this.filterSelect.innerHTML = '<option value="">כל האתרים</option>' +
-            Array.from(locations)
-                .sort()
-                .map(loc => `<option value="${loc}">${loc}</option>`)
-                .join('');
+        const previous = this.filterSelect.value;
+        this.filterSelect.replaceChildren(new Option('כל האתרים', ''));
+        for (const location of [...locations].sort()) {
+            this.filterSelect.add(new Option(location, location));
+        }
+        if (locations.has(previous)) this.filterSelect.value = previous;
     }
 
     filterServers() {
         const filtered = this.getFilteredServers();
 
         // Update all views with filtered data
-        this.renderServersGrid(filtered);
+        if (this.viewSelect.value === 'cards') this.renderServersGrid(filtered);
 
         // If table view is active, update it
         if (this.viewSelect.value === 'table') {
@@ -162,7 +167,7 @@ export default class ServerDashboard {
 
         // If analytics view is active, update it
         if (this.viewSelect.value === 'analytics') {
-            this.analyticsView.updateServers(filtered);
+            this.renderAnalytics();
         }
 
         // If rack view is active, update it
@@ -185,9 +190,32 @@ export default class ServerDashboard {
         });
     }
 
-    showServerDetails(server) {
+    async renderAnalytics() {
+        this.analyticsData ??= ServerDashboardService.getAllServers('analytics', this.snapshot?.version);
+        const pending = this.analyticsData;
+        try {
+            const {rows} = await pending;
+            if (pending !== this.analyticsData || this.viewSelect.value !== 'analytics') return;
+            const metrics = new Map(rows.map(row => [row.mgmt_ip, row]));
+            this.analyticsView.updateServers(this.getFilteredServers().map(server => ({
+                ...server, ...metrics.get(server.mgmt_ip)
+            })));
+        } catch (error) {
+            if (pending === this.analyticsData) {
+                this.analyticsData = null;
+                ErrorHandler.handleAPIError(error);
+            }
+        }
+    }
+
+    async showServerDetails(server) {
         this.selectedServer = server;
-        this.serverDetails.show(server);
+        try {
+            const detail = await ServerDashboardService.getServer(server.mgmt_ip);
+            if (this.selectedServer === server) this.serverDetails.show(detail);
+        } catch (error) {
+            ErrorHandler.handleAPIError(error);
+        }
     }
 
     switchView() {
@@ -209,7 +237,7 @@ export default class ServerDashboard {
                 break;
             case 'analytics':
                 this.analyticsView.container.classList.remove('hidden');
-                this.analyticsView.updateServers(filteredServers);
+                this.renderAnalytics();
                 break;
             case 'table':
                 this.tableView.show(filteredServers);
@@ -225,10 +253,8 @@ export default class ServerDashboard {
         const locationFilter = this.filterSelect.value;
 
         return this.servers.filter(server => {
-            const matchesSearch =
-                server.hostname?.toLowerCase().includes(searchTerm) ||
-                server.mgmt_ip?.toLowerCase().includes(searchTerm) ||
-                server.serial?.toLowerCase().includes(searchTerm);
+            const matchesSearch = [server.hostname, server.mgmt_ip, server.serial]
+                .some(value => String(value ?? '').toLowerCase().includes(searchTerm));
 
             const matchesLocation = !locationFilter ||
                 server.location?.data_center === locationFilter;
@@ -270,21 +296,47 @@ export default class ServerDashboard {
         // Set up handler for DCIM updates in table view
         this.tableView.setUpdateDCIMHandler(async (updates) => {
             try {
-                const result = await ServerDashboardService.bulkUpdateDCIM(updates);
-                if (result.status === 'success') {
-                    // Reload servers to get updated DCIM status
-                    if (updates.analyze_all) {
-                        for (const server of this.servers) {
-                            const row = result.results[server.mgmt_ip];
-                            if (row) Object.assign(server, {dcim_status:row.status, dcim_differences:row.differences || []});
-                        }
-                        this.switchView();
-                        return;
+                const result = await ServerDashboardService.bulkUpdateDCIM(updates, this.servers.map(s => s.mgmt_ip), receipt => {
+                    const progress = document.getElementById('inventoryBatchProgress');
+                    const count = Object.keys(receipt.results).length;
+                    const pending = ['pending','in_progress','queued','processing'].reduce((n, state) => n + (receipt.counts[state] || 0), 0);
+                    if (progress) progress.textContent = `מנה ${receipt.batch_id} · הושלמו ${count - pending}/${count}`;
+                });
+                const analyze = updates.analyze_all === true || Array.isArray(updates.mgmt_ips);
+                const selected = new Set(analyze ? updates.mgmt_ips : Object.keys(updates.updates));
+                let succeeded = 0;
+                let failed = 0;
+                let skipped = 0;
+                let pending = 0;
+                for (const server of this.servers) {
+                    const ip = server.mgmt_ip;
+                    if (!updates.analyze_all && !selected.has(ip)) continue;
+                    const row = result.results[ip];
+                    if (['queued','processing','in_progress','pending'].includes(row?.status)) {
+                        server.dcim_error = 'ממתין לעיבוד · ' + row.batch_id;
+                        pending++;
+                        continue;
                     }
-                    await this.loadServers();
-                    this.showSuccess('עודכן בהצלחה ב-DCIM');
-                } else {
-                    throw new Error(result.error || 'שגיאה בעדכון ה-DCIM');
+                    server.dcim_error = row?.error || '';
+                    server.dcim_candidates = row?.candidates || [];
+                    if (analyze) {
+                        server.dcim_status = row?.status || 'error';
+                        server.dcim_differences = row?.differences || [];
+                    } else if (row?.status === 'success') {
+                        const written = new Set(row.updated_fields || []);
+                        server.dcim_differences = (server.dcim_differences || []).filter(diff => !written.has(diff.field));
+                        server.dcim_status = server.dcim_differences.length ? 'found_with_differences' : 'found_match';
+                        this.tableView.selectedServers.delete(ip);
+                    }
+                    if (!row || ['error','unknown'].includes(row.status)) failed++;
+                    else if (row.status === 'no_updates') skipped++;
+                    else succeeded++;
+                }
+                this.switchView();
+                if (!analyze || failed || pending) {
+                    const action = analyze ? 'נבדקו' : 'עודכנו';
+                    showNotification(failed || skipped || pending ? 'warning' : 'success',
+                        action + ': ' + succeeded + ' · נכשלו: ' + failed + ' · ללא עדכון: ' + skipped + ' · ממתינים: ' + pending);
                 }
             } catch (error) {
                 console.error('Error updating DCIM:', error);
@@ -302,12 +354,20 @@ export default class ServerDashboard {
     }
 
     updateDashboardStats() {
-        // שרת נחשב לא פעיל אם צריכת החשמל שלו היא 0
-        const activeServers = this.servers.filter(server => (server.power?.avg || 0) > 0).length;
-        const totalPower = this.servers.reduce((sum, server) => sum + (server.power?.avg || 0), 0);
-
-        document.getElementById('activeServers').textContent = activeServers;
-        document.getElementById('totalPower').textContent = `${Math.round(totalPower)}W`;
+        const power = this.servers.map(server => server.power?.avg).filter(Number.isFinite);
+        const temperatureCount = this.servers.filter(server => Number.isFinite(server.temperature?.avg)).length;
+        document.getElementById('activeServers').textContent = power.length ? power.filter(value => value > 0).length : '—';
+        document.getElementById('totalPower').textContent = power.length ?
+            Math.round(power.reduce((sum, value) => sum + value, 0)) + 'W' : 'אין מדידה';
+        const status = this.snapshot;
+        const notes = [`כיסוי מדידות: חשמל ${power.length}/${this.servers.length}, טמפרטורה ${temperatureCount}/${this.servers.length}`];
+        if (status?.oldest_source_at) notes.push('קובץ המקור הוותיק ביותר: ' + new Date(status.oldest_source_at).toLocaleString('he-IL'));
+        if (status?.loaded_at) notes.push('נטען ' + new Date(status.loaded_at).toLocaleString('he-IL'));
+        if (status?.status === 'stale') notes.push('שגיאה בטעינה, מוצגת התמונה התקינה האחרונה');
+        if (status?.status === 'unavailable') notes.push('המלאי אינו זמין');
+        if (Object.keys(status?.duplicates || {}).length) notes.push('מזהים כפולים: ' + Object.keys(status.duplicates).join(', '));
+        if (status?.diagnostics?.length || status?.field_warnings) notes.push('שגיאות בקלט: ' + (status.diagnostics.length + status.field_warnings));
+        document.getElementById('inventoryStatus').textContent = notes.join(' · ');
     }
 
     updateSearchClearVisibility() {

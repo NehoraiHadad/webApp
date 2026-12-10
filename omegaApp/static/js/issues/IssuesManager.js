@@ -1,12 +1,15 @@
-import { openModal, closeModal } from '../panels/modal.js';
+import { appUrl, fetchJson } from '../core/http.js';
 import { showNotification } from '../core/notifications.js';
 
 export class IssuesManager {
     constructor() {
-        console.log('=== IssuesManager Constructor Start ===');
         
         // Initialize DOM elements
         this.initializeElements();
+        const settings = document.querySelector('.issues-container').dataset;
+        this.canEdit = settings.canEdit === 'true';
+        this.canCreateJira = settings.canCreateJira === 'true';
+        this.jiraOwnsPriority = settings.priorityOwner === 'jira';
         
         // Setup event listeners
         this.setupEventListeners();
@@ -17,64 +20,48 @@ export class IssuesManager {
         // Add JIRA sync interval
         document.getElementById('sync-jira')?.addEventListener('click', () => this.syncJiraIssues());
         
-        console.log('=== IssuesManager Constructor End ===');
     }
 
     initializeElements() {
-        console.log('Initializing DOM elements...');
         
         this.issuesTable = document.getElementById('issues-table');
-        console.log('Issues Table:', this.issuesTable);
         
         this.issueForm = document.getElementById('issue-form');
-        console.log('Issue Form:', this.issueForm);
         
         this.filterStatus = document.getElementById('filter-status');
-        console.log('Filter Status:', this.filterStatus);
         
         this.cardsView = document.getElementById('cards-view');
-        console.log('Cards View:', this.cardsView);
         
         this.tableView = document.getElementById('table-view');
-        console.log('Table View:', this.tableView);
         
         this.viewButtons = document.querySelectorAll('.view-btn');
-        console.log('View Buttons:', this.viewButtons);
         
         this.modal = document.getElementById('new-issue-modal');
-        console.log('Modal:', this.modal);
         
         this.newIssueBtn = document.querySelector('.header-actions .btn-primary');
-        console.log('New Issue Button:', this.newIssueBtn);
         
-        console.log('DOM elements initialized');
     }
 
     setupEventListeners() {
-        console.log('Setting up event listeners...');
         
         // Form submit
         if (this.issueForm) {
-            console.log('Adding form submit listener');
             this.issueForm.addEventListener('submit', (e) => this.handleIssueSubmit(e));
             
             // Cancel button
             const cancelBtn = this.issueForm.querySelector('.btn-secondary');
             if (cancelBtn) {
-                console.log('Adding cancel button listener');
                 cancelBtn.addEventListener('click', () => this.closeModal());
             }
         }
         
         // Filter change
         if (this.filterStatus) {
-            console.log('Adding filter change listener');
             this.filterStatus.addEventListener('change', () => this.loadIssues());
         }
         
         // View buttons
         if (this.viewButtons.length) {
-            console.log('Adding view button listeners');
             this.viewButtons.forEach(btn => {
                 btn.addEventListener('click', () => this.switchView(btn.dataset.view));
             });
@@ -82,9 +69,7 @@ export class IssuesManager {
         
         // New issue button
         if (this.newIssueBtn) {
-            console.log('Adding new issue button listener');
             this.newIssueBtn.addEventListener('click', () => {
-                console.log('New issue button clicked');
                 this.openModal();
             });
         }
@@ -92,23 +77,19 @@ export class IssuesManager {
         // Modal close button
         const modalClose = this.modal?.querySelector('.modal-close');
         if (modalClose) {
-            console.log('Adding modal close button listener');
             modalClose.addEventListener('click', () => this.closeModal());
         }
         
         // Modal background click
         if (this.modal) {
-            console.log('Adding modal background click listener');
             this.modal.addEventListener('click', (e) => {
                 if (e.target === this.modal) this.closeModal();
             });
         }
         
-        console.log('Event listeners setup complete');
     }
 
     openModal() {
-        console.log('Opening modal');
         if (this.modal) {
             this.modal.style.display = 'flex';
             setTimeout(() => {
@@ -119,7 +100,6 @@ export class IssuesManager {
     }
 
     closeModal() {
-        console.log('Closing modal');
         if (this.modal) {
             this.modal.classList.add('fade-out');
             this.modal.classList.remove('fade-in');
@@ -132,14 +112,8 @@ export class IssuesManager {
     async loadIssues() {
         try {
             const status = this.filterStatus?.value || 'open';
-            console.log('Loading issues for status:', status);
             
-            const response = await fetch(`/issues/list?status=${status}`);
-            if (!response.ok) throw new Error('Failed to load issues');
-            
-            const issues = await response.json();
-            console.log('Loaded issues:', issues);
-            
+            const issues = await fetchJson(appUrl(`issues/list?status=${encodeURIComponent(status)}`));
             if (!Array.isArray(issues)) {
                 console.error('Expected array of issues, got:', issues);
                 throw new Error('Invalid response format');
@@ -188,7 +162,7 @@ export class IssuesManager {
                 </td>
                 <td data-label="משימת JIRA">${issue.jira_task_id || ''}</td>
                 <td data-label="סטטוס">
-                    <select onclick="event.stopPropagation()" onchange="issuesManager.updateIssue(${issue.id}, {status: this.value})"
+                    <select ${!this.canEdit || issue.jira_task_id ? "disabled" : ""} onclick="event.stopPropagation()" onchange="issuesManager.updateIssue(${issue.id}, {status: this.value})"
                             class="status-select status-${issue.status}">
                         <option value="open" ${issue.status === 'open' ? 'selected' : ''}>פתוח</option>
                         <option value="in_progress" ${issue.status === 'in_progress' ? 'selected' : ''}>בטיפול</option>
@@ -196,7 +170,7 @@ export class IssuesManager {
                     </select>
                 </td>
                 <td data-label="עדיפות">
-                    <select onclick="event.stopPropagation()" onchange="issuesManager.updateIssue(${issue.id}, {priority: this.value})"
+                    <select ${!this.canEdit || (issue.jira_task_id && this.jiraOwnsPriority) ? "disabled" : ""} onclick="event.stopPropagation()" onchange="issuesManager.updateIssue(${issue.id}, {priority: this.value})"
                             class="priority-select priority-${issue.priority}">
                         <option value="low" ${issue.priority === 'low' ? 'selected' : ''}>נמוך</option>
                         <option value="medium" ${issue.priority === 'medium' ? 'selected' : ''}>בינוני</option>
@@ -281,11 +255,7 @@ export class IssuesManager {
 
     async showIssueDetails(issueId) {
         try {
-            const response = await fetch(`/issues/${issueId}`);
-            const issue = issueForDisplay(await response.json());
-            
-            if (!response.ok) throw new Error(issue.error || 'Failed to fetch issue details');
-            
+            const issue = issueForDisplay(await fetchJson(appUrl(`issues/${issueId}`)));
             const modalContent = `
                 <div class="modal-header">
                     <div class="modal-title-group">
@@ -300,7 +270,7 @@ export class IssuesManager {
                         </div>
                     </div>
                     <div class="modal-actions-group">
-                        <button class="edit-button" onclick="issuesManager.toggleEditMode(${issue.id})">
+                        <button ${this.canEdit ? "" : "hidden disabled"} class="edit-button" onclick="issuesManager.toggleEditMode(${issue.id})">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
                                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
@@ -348,7 +318,7 @@ export class IssuesManager {
                                     </div>
                                     <div class="detail-item">
                                         <label>סטטוס</label>
-                                        <select name="status" class="status-select status-${issue.status}">
+                                        <select ${issue.jira_task_id ? "disabled" : ""} name="status" class="status-select status-${issue.status}">
                                             <option value="open" ${issue.status === 'open' ? 'selected' : ''}>פתוח</option>
                                             <option value="in_progress" ${issue.status === 'in_progress' ? 'selected' : ''}>בטיפול</option>
                                             <option value="resolved" ${issue.status === 'resolved' ? 'selected' : ''}>נפתר</option>
@@ -356,7 +326,7 @@ export class IssuesManager {
                                     </div>
                                     <div class="detail-item">
                                         <label>עדיפות</label>
-                                        <select name="priority" class="priority-select priority-${issue.priority}">
+                                        <select ${issue.jira_task_id && this.jiraOwnsPriority ? "disabled" : ""} name="priority" class="priority-select priority-${issue.priority}">
                                             <option value="low" ${issue.priority === 'low' ? 'selected' : ''}>נמוך</option>
                                             <option value="medium" ${issue.priority === 'medium' ? 'selected' : ''}>בינוני</option>
                                             <option value="high" ${issue.priority === 'high' ? 'selected' : ''}>גבוה</option>
@@ -367,12 +337,15 @@ export class IssuesManager {
 
                             <div class="detail-group">
                                 <h3>אינטגרציות</h3>
+                                <p>${jiraStateText(issue)}</p>
+                                ${issue.jira_synced_at ? `<p>סנכרון אחרון (UTC) ${issue.jira_synced_at}</p>` : ''}
+                                ${issue.can_transition && issue.jira_task_id ? '<div data-jira-workflow><button type="button">הצג מעברי סטטוס זמינים ב־Jira</button></div>' : ''}
                                 <div class="details-subgrid">
                                     <div class="detail-item">
                                         <label>משימת JIRA</label>
                                         ${issue.jira_task_id ? `
                                             <div class="jira-link-container">
-                                                <a href="${issue.jira_url}" target="_blank" class="jira-link">
+                                                <a href="${issue.jira_url}" target="_blank" rel="noopener noreferrer" class="jira-link">
                                                     ${issue.jira_task_id}
                                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                                                         <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
@@ -383,7 +356,7 @@ export class IssuesManager {
                                             </div>
                                         ` : `
                                             <div class="create-jira-container">
-                                                <button type="button" class="btn btn-primary create-jira-btn" onclick="issuesManager.createJiraTicket(${issue.id})">
+                                                <button type="button" ${this.canCreateJira ? "" : "hidden disabled"} class="btn btn-primary create-jira-btn" onclick="issuesManager.createJiraTicket(${issue.id})">
                                                     צור משימת JIRA
                                                 </button>
                                             </div>
@@ -469,11 +442,14 @@ export class IssuesManager {
 
                             <div class="detail-group">
                                 <h3>אינטגרציות</h3>
+                                <p>${jiraStateText(issue)}</p>
+                                ${issue.jira_synced_at ? `<p>סנכרון אחרון (UTC) ${issue.jira_synced_at}</p>` : ''}
+                                ${issue.can_transition && issue.jira_task_id ? '<div data-jira-workflow><button type="button">הצג מעברי סטטוס זמינים ב־Jira</button></div>' : ''}
                                 <div class="details-subgrid">
                                     <div class="detail-item">
                                         <label>משימת JIRA</label>
                                         ${issue.jira_task_id ? `
-                                            <a href="${issue.jira_url}" target="_blank" class="jira-link">
+                                            <a href="${issue.jira_url}" target="_blank" rel="noopener noreferrer" class="jira-link">
                                                 ${issue.jira_task_id} 
                                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                                                     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
@@ -482,7 +458,7 @@ export class IssuesManager {
                                                 </svg>
                                             </a>
                                         ` : `
-                                            <button class="btn btn-primary create-jira-btn" onclick="issuesManager.createJiraTicket(${issue.id})">
+                                            <button ${this.canCreateJira ? "" : "hidden disabled"} class="btn btn-primary create-jira-btn" onclick="issuesManager.createJiraTicket(${issue.id})">
                                                 צור משימת JIRA
                                             </button>
                                         `}
@@ -522,11 +498,14 @@ export class IssuesManager {
             }
 
             modalContentElement.innerHTML = modalContent;
+            modalContentElement.querySelectorAll('[data-jira-workflow]').forEach(group => {
+                group.querySelector('button').onclick = () => this.loadWorkflow(issue.id, group);
+            });
 
             // Add form submit handler
             const editForm = modal.querySelector('#edit-issue-form');
             if (editForm) {
-                editForm.addEventListener('submit', (e) => this.handleIssueEdit(e, issue.id));
+                editForm.addEventListener('submit', (e) => this.handleIssueEdit(e, issue.id, issue.version));
             }
 
             // Open modal
@@ -559,66 +538,67 @@ export class IssuesManager {
         }
     }
 
+    async loadWorkflow(issueId, group) {
+        const path = appUrl(`issues/${issueId}/jira-transitions`);
+        try {
+            const workflow = await fetchJson(path);
+            if (['unknown', 'dispatching', 'accepted'].includes(workflow.state)) {
+                group.replaceChildren(document.createTextNode('ממתין לאישור המעבר ב־Jira'));
+                return;
+            }
+            const select = document.createElement('select');
+            select.setAttribute('aria-label', 'מעבר סטטוס ב־Jira');
+            workflow.transitions.forEach(item => select.add(new Option(item.name, item.id)));
+            if (!select.length) {
+                group.replaceChildren(document.createTextNode('אין מעברי סטטוס זמינים'));
+                return;
+            }
+            const apply = document.createElement('button');
+            apply.type = 'button';
+            apply.textContent = 'בצע מעבר ב־Jira';
+            apply.onclick = async () => {
+                apply.disabled = true;
+                try {
+                    const result = await fetchJson(path, { method: 'POST', json: {
+                        request_id: crypto.randomUUID(), transition_id: select.value, expected_updated: workflow.updated
+                    }});
+                    showNotification('info', result.state === 'confirmed' ? 'מעבר הסטטוס אושר' : 'ממתין לאישור המעבר ב־Jira');
+                } catch (error) {
+                    showNotification('error', error.message);
+                } finally {
+                    await this.loadIssues();
+                    await this.showIssueDetails(issueId);
+                }
+            };
+            group.replaceChildren(select, apply);
+        } catch (error) {
+            showNotification('error', error.message);
+        }
+    }
+
     async createJiraTicket(issueId) {
         try {
-            const response = await fetch(`/issues/${issueId}/create-jira`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                }
-            });
-            
-            const result = await response.json();
-            
-            if (!response.ok) {
-                if (result.error?.includes('not configured')) {
-                    showNotification('error', 'מערכת JIRA לא מוגדרת במערכת');
-                    return;
-                }
-                throw new Error(result.error || 'Failed to create JIRA ticket');
-            }
-            
-            showNotification('success', 'משימת JIRA נוצרה בהצלחה');
-            
-            // Refresh issue details
-            this.showIssueDetails(issueId);
-            
+            await fetchJson(appUrl(`issues/${issueId}/create-jira`), { method: 'POST', json: {} });
+            showNotification('success', 'משימת Jira קושרה לתקלה');
         } catch (error) {
-            console.error('Error creating JIRA ticket:', error);
-            showNotification('error', 'שגיאה ביצירת משימת JIRA');
+            showNotification('error', error.message);
+        } finally {
+            await this.loadIssues();
+            await this.showIssueDetails(issueId);
         }
     }
 
     async syncJiraIssues() {
+        const button = document.getElementById('sync-jira');
+        if (button) button.disabled = true;
         try {
-            const response = await fetch('/issues/sync-jira', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({})
-            });
-            
-            const result = await response.json();
-            
-            if (!response.ok) {
-                if (result.error?.includes('not configured')) {
-                    // JIRA is not configured - silently ignore
-                    return;
-                }
-                throw new Error(result.error || 'Failed to sync JIRA issues');
-            }
-            
-            if (result.synced_issues?.length > 0) {
-                showNotification('info', `סונכרנו ${result.synced_issues.length} תקלות חדשות מ-JIRA`);
-                // Refresh issues list
-                this.loadIssues();
-            }
-            
+            const result = await fetchJson(appUrl('issues/sync-jira'), { method: 'POST', json: {} });
+            showNotification('info', `הסנכרון הסתיים. עובדו ${result.synced_issues.length} תקלות`);
+            await this.loadIssues();
         } catch (error) {
-            console.error('Error syncing JIRA issues:', error);
-            // Don't show notification for sync errors to avoid spam
-            showNotification('error', 'סנכרון Jira נכשל');
+            showNotification('error', error.message);
+        } finally {
+            if (button) button.disabled = false;
         }
     }
 
@@ -641,7 +621,7 @@ export class IssuesManager {
         }
     }
 
-    async handleIssueEdit(event, issueId) {
+    async handleIssueEdit(event, issueId, expectedVersion) {
         event.preventDefault();
         const form = event.target;
         const submitBtn = form.querySelector('button[type="submit"]');
@@ -658,17 +638,9 @@ export class IssuesManager {
             const formData = new FormData(form);
             const issueData = Object.fromEntries(formData.entries());
 
-            const response = await fetch(`/issues/${issueId}/update`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(issueData)
+            await fetchJson(appUrl(`issues/${issueId}/update`), {
+                method: 'PUT', json: { ...issueData, expected_updated_at: expectedVersion }
             });
-
-            if (!response.ok) {
-                const errorData = await response.json();
-                throw new Error(errorData.error || 'Failed to update issue');
-            }
-
             showNotification('התקלה עודכנה בהצלחה', 'success');
             await this.loadIssues();
             
@@ -676,7 +648,7 @@ export class IssuesManager {
             await this.showIssueDetails(issueId);
         } catch (error) {
             console.error('Error updating issue:', error);
-            showNotification('שגיאה בעדכון התקלה', 'error');
+            showNotification('error', error.message);
         } finally {
             // Reset loading state
             submitBtn.classList.remove('loading');
@@ -712,36 +684,16 @@ export class IssuesManager {
             const formData = new FormData(event.target);
             const issueData = Object.fromEntries(formData.entries());
             
-            // Add the user's display name as created_by
+            issueData.queue_jira = formData.has('queue_jira');
 
-
-            console.log('Sending issue data:', issueData);
-
-            const response = await fetch('/issues/create', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(prepareIssueData(issueData))
-            });
-
-            console.log('Server response:', response);
-            console.log('Response status:', response.status);
-
-            if (!response.ok) {
-                const errorData = await response.json();
-                console.error('Server error:', errorData);
-                throw new Error(errorData.error || 'Failed to create issue');
-            }
-            
-            const responseData = await response.json();
-            console.log('Response data:', responseData);
-            
-            showNotification('התקלה נוצרה בהצלחה', 'success');
+            const result = await fetchJson(appUrl('issues/create'), { method: 'POST', json: issueData });
+            showNotification('success', result.jira_state === 'pending' ? 'התקלה נשמרה וממתינה ליצירה ב־Jira' : 'התקלה נשמרה');
             this.issueForm.reset();
             await this.loadIssues();
-            this.handleModalClose();
+            this.closeModal();
         } catch (error) {
             console.error('Error in handleIssueSubmit:', error);
-            showNotification('שגיאה ביצירת התקלה', 'error');
+            showNotification('error', error.message);
         } finally {
             // Reset loading state
             submitBtn.classList.remove('loading');
@@ -753,14 +705,7 @@ export class IssuesManager {
 
     async updateIssue(issueId, updates) {
         try {
-            const response = await fetch(`/issues/${issueId}/update`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(updates)
-            });
-
-            if (!response.ok) throw new Error('Failed to update issue');
-            
+            await fetchJson(appUrl(`issues/${issueId}/update`), { method: 'PUT', json: updates });
             showNotification('התקלה עודכנה בהצלחה', 'success');
             await this.loadIssues();
             
@@ -770,50 +715,12 @@ export class IssuesManager {
                 await this.showIssueDetails(issueId);
             }
         } catch (error) {
-            showNotification('שגיאה בעדכון התקלה', 'error');
+            showNotification('error', error.message);
         }
     }
 
-    handleModalOpen() {
-        openModal();
-    }
-
-    handleModalClose() {
-        closeModal();
-    }
 }
 
-// Find the function that handles dates
-function formatDateTime(dateTimeStr) {
-    if (!dateTimeStr) return '';
-    
-    // Convert the ISO string to a proper date format
-    try {
-        const date = new Date(dateTimeStr);
-        return date.toISOString().replace('T', ' ').split('.')[0];
-    } catch (e) {
-        console.error('Error formatting date:', e);
-        return dateTimeStr;
-    }
-}
-
-// Make sure to use this function when sending dates to the server
-function prepareIssueData(issueData) {
-    // ... existing code ...
-    
-    // Format dates before sending to server
-    if (issueData.created_at) {
-        issueData.created_at = formatDateTime(issueData.created_at);
-    }
-    if (issueData.updated_at) {
-        issueData.updated_at = formatDateTime(issueData.updated_at);
-    }
-    if (issueData.resolved_at) {
-        issueData.resolved_at = formatDateTime(issueData.resolved_at);
-    }
-    
-    return issueData;
-}
 function issueForDisplay(raw) {
     const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
     const issue = {...raw, id: Number(raw.id)};
@@ -822,4 +729,11 @@ function issueForDisplay(raw) {
         if (typeof value === 'string') issue[key] = value.replace(/[&<>"']/g, c => entities[c]);
     }
     return issue;
+}
+
+function jiraStateText(issue) {
+    if (issue.jira_task_id) return 'מקושר ל־Jira';
+    if (issue.jira_retry_at > Date.now() / 1000) return 'ניתן לנסות שוב לאחר ' + new Date(issue.jira_retry_at * 1000).toLocaleTimeString('he-IL');
+    const labels = {pending:'ממתין ליצירת משימה', dispatching:'ממתין לתשובת Jira', unknown:'תוצאת היצירה אינה ידועה. ניתן לבדוק שוב כדי לאתר את המשימה.', rejected:'Jira דחה את הבקשה. ניתן לנסות שוב לאחר הטיפול בשגיאה.'};
+    return [labels[issue.jira_state], issue.jira_error_code].filter(Boolean).join(' · ');
 }

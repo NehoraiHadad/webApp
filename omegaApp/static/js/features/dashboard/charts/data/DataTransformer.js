@@ -1,3 +1,4 @@
+import { storageCapacity } from '../../utils/Measurements.js';
 export class DataTransformer {
     static transformServerData(servers, type, metric) {
         switch (metric) {
@@ -43,7 +44,8 @@ export class DataTransformer {
 
     static transformTemperatureData(servers, type) {
         const validServers = servers.filter(server => 
-            server?.temperature?.avg !== undefined);
+            type === 'line' ? ['min','avg','max'].some(key => Number.isFinite(server.temperature?.[key])) :
+                Number.isFinite(server.temperature?.avg));
 
         if (type === 'line') {
             return {
@@ -85,7 +87,7 @@ export class DataTransformer {
         console.log('Transforming power data:', { servers, type });
         
         const validServers = servers.filter(server => 
-            server?.power?.avg !== undefined);
+            Number.isFinite(server?.power?.avg));
             
         console.log('Valid servers for power data:', validServers);
 
@@ -125,7 +127,7 @@ export class DataTransformer {
 
     static transformMemoryData(servers, type) {
         const validServers = servers.filter(server => 
-            server?.memory?.total !== undefined);
+            Number.isFinite(server?.memory?.total));
 
         // Define memory ranges in GB
         const memoryRanges = {
@@ -291,14 +293,9 @@ export class DataTransformer {
 
         servers.forEach(server => {
             if (server.storage && server.storage.disks) {
-                // Calculate total storage for this server
-                let serverTotalGB = 0;
-                Object.values(server.storage.disks).forEach(drives => {
-                    drives.forEach(drive => {
-                        serverTotalGB += drive.capacity_gb || 0;
-                    });
-                });
-                
+                const serverTotalGB = storageCapacity(server);
+                if (serverTotalGB === null) return;
+
                 // Convert to TB for range classification
                 const serverTotalTB = serverTotalGB / 1024;
                 
@@ -346,8 +343,8 @@ export class DataTransformer {
 
     static transformCpuData(servers, type) {
         const validServers = servers.filter(server => 
-            server.processors?.count !== undefined && 
-            server.processors?.cores_per_cpu !== undefined);
+            Number.isFinite(server.processors?.count) &&
+            Number.isFinite(server.processors?.cores_per_cpu));
 
         if (type === 'line') {
             return {
@@ -454,7 +451,7 @@ export class DataTransformer {
 
     static transformCarbonData(servers, type) { // TODO: delete this func
         const validServers = servers.filter(server => 
-            server?.power?.carbon_emissions !== undefined);
+            Number.isFinite(server?.power?.carbon_emissions));
 
         if (type === 'line') {
             return {
@@ -475,7 +472,8 @@ export class DataTransformer {
         };
     }
 
-    static transformEfficiencyData(servers, type) { // TODO: delete this func?
+    static transformEfficiencyData(servers, type) {
+        servers = servers.filter(server => Number.isFinite(server.power?.efficiency)); // TODO: delete this func?
         const efficiencyRanges = {
             'מצוינת (80%+)': servers.filter(s => (s.power?.efficiency || 0) >= 80).length,
             'טובה (60-80%)': servers.filter(s => (s.power?.efficiency || 0) >= 60 && (s.power?.efficiency || 0) < 80).length,
@@ -550,7 +548,7 @@ export class DataTransformer {
         console.log('Transforming power by server data:', { servers, type });
         
         const validServers = servers
-            .filter(server => server?.power?.avg !== undefined)
+            .filter(server => Number.isFinite(server?.power?.avg))
             .sort((a, b) => (b.power.avg || 0) - (a.power.avg || 0));
 
         const labels = validServers.map(s => s.hostname || s.mgmt_ip);
@@ -592,7 +590,8 @@ export class DataTransformer {
         };
 
         servers.forEach(server => {
-            const power = server.power?.avg || 0;
+            const power = server.power?.avg;
+            if (!Number.isFinite(power)) return;
             let range;
             
             if (power <= 200) range = '0-200W';

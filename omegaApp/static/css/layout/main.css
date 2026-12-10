@@ -20,4 +20,15 @@ main {
 
 #image-container img {
     width: 60rem;
-} 
+}
+@media (max-width: 940px) {
+    main {
+        height: auto;
+        min-height: calc(100dvh - 9rem);
+    }
+
+    #image-container img {
+        width: min(60rem, 100%);
+        height: auto;
+    }
+}

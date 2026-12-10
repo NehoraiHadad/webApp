@@ -1,160 +1,33 @@
-# Project Architecture Documentation
+# OmegaApp architecture
 
-## Overview
-This project is a web-based application designed for managing server room infrastructure, specifically focusing on panel mapping and automation tasks. The application provides interfaces for viewing and managing panels across different server rooms, as well as executing various automation tasks.
+OmegaApp runs Flask and SQLite on one application host. The web process renders RTL pages and JSON endpoints. Explicit worker processes handle approved UCS changes and retryable DCIM/Jira delivery. Work state is persisted in SQLite so that a process restart cannot turn an unconfirmed external write into a new dispatch.
 
-## Core Components
+```mermaid
+flowchart LR
+    UI["Browser and chat"] --> API["Flask routes and capabilities"]
+    API --> UseCases["Panel, roster and automation services"]
+    UseCases --> DB[("SQLite")]
+    UseCases --> Clients["Validated adapters"]
+    DB --> Jobs["Persisted work and events"]
+    Jobs --> Workers["Workers"]
+    Workers --> Clients
+    Clients --> Systems["UCS Central, IT Advisor, Jira and model"]
+```
 
-### 1. Backend Services
-- **Flask Application Server**
-  - Handles HTTP requests and serves web pages
-  - Manages database operations
-  - Implements authentication and session management
-  - Provides RESTful APIs for frontend interactions
-  - Custom error handling and validation
-  - Session-based DCIM authentication management
+| Domain | Application boundary | External contract |
+| --- | --- | --- |
+| UCS | The planner binds server serial, registered domain, profile, policy and approved compatibility rules. The manager persists the plan, approval and history. The worker revalidates before dispatch and verifies the result after reconciliation. | Cisco UCS Central XML and effective maintenance policy. TLS uses the configured trust bundle and the transport limits connection and read times. |
+| IT Advisor | Inventory is staged before it is applied. A durable panel queue holds desired changes and the expected ITA values. The route engine and reservation path share normalized port data. | The local Swagger describes search capabilities. Extra sensor and custom-property behavior must be validated for the installed version and service account. |
+| Jira | Local reporting is independent of availability. A persisted request and correlation value track creation, conflicts and uncertain outcomes. Synchronization persists progress after pages are processed. | Cloud and Data Center differ in authentication, search and field payloads. JSM request types use the request API. |
+| Inventory and power | Normalize measurements and identifiers before presenting them to dashboards or synchronizing with ITA. Retain provenance and last-known-good state. | JSON inventory from the configured drop directory. Read file timestamps and validate fields before replacing the local snapshot. |
+| Duty roster | Calendar and scheduler derive from saved assignments plus documented constraints. Identity and shift boundaries remain stable across iCalendar exports. | ICS export, with UTC instants calculated using the roster time zone. |
+| Chat | An authenticated conversation owns its state, deadline and request receipts. A typed registry dispatches authorized searches and firmware drafts. | The configured model endpoint receives bounded, task-relevant content and does not approve firmware execution. |
 
-- **Database Layer**
-  - SQLite database for storing panel and automation data
-  - Tables:
-    - `panels`: Stores panel information and metadata
-    - `automations`: Tracks automation tasks and their status
-    - Support for future migration to more robust databases
+## Deployment and diagnostics
 
-### 2. Frontend Components
-- **Panel Management Interface**
-  - Interactive table view of panels
-  - Filtering capabilities by room and rack
-  - Real-time panel data editing with validation
-  - CSV export functionality with UTF-16LE encoding for Hebrew support
-  - Port status monitoring with visual indicators
-  - Responsive design for mobile devices
+- The database backup command uses the SQLite online backup API. Upgrade scripts are transactional and versioned. Use matching code and data versions when restoring a deployment.
+- Database transactions and file locks coordinate the web and worker processes on one host. Do not assume single-host locks coordinate between independent deployments.
+- Enable downstream writes separately after verifying that service's contract. The diagnostics command uses only read operations. The readiness endpoint checks the local database version without sending requests to downstream systems.
+- Application error responses carry a request identifier. Process-specific UTC log files avoid shared rotation. Automation, panel delivery and Jira job records are the source for operational state.
 
-- **Automation Dashboard**
-  - Card-based interface for different automation tasks
-  - Progress tracking with visual feedback
-  - Server firmware update interface with version compatibility checks
-  - Password management tools with bookmarklet support
-  - Text validation and correction tools
-  - Interactive tutorial system (accessible via 'R' key)
-
-### 3. UI/UX Features
-- **Notification System**
-  - Real-time feedback for user actions
-  - Error handling with user-friendly messages
-  - Success confirmations
-  - RTL (Right-to-Left) support for Hebrew
-
-- **Interactive Elements**
-  - Modal dialogs with smooth animations
-  - Loading indicators and spinners
-  - Responsive buttons with visual feedback
-  - Keyboard shortcuts
-  - Copy-to-clipboard functionality
-
-### 3. Network Components
-- **Panel Network Module**
-  - Graph-based network representation using NetworkX
-  - Route calculation between panels
-  - Connection management based on interface types and classifications
-  - Visualization of panel connections
-
-### 4. Integration Services
-- **DCIM Integration**
-  - Synchronization with external DCIM system
-  - Asset search and retrieval
-  - Real-time updates of panel information
-  - Custom property mapping
-
-## Key Features
-
-### Panel Management
-- Panel location tracking
-- Interface type management (RJ, MM, SM)
-- Classification system (RED, BLACK)
-- Port availability tracking
-- Destination mapping
-- Status monitoring
-
-### Automation Capabilities
-- Server firmware updates
-- Password management tools
-- Progress tracking
-- Error handling and logging
-
-### Search and Filter
-- Multi-criteria search functionality
-- Room and rack-based filtering
-- Real-time results updating
-- Export capabilities
-
-## Technical Stack
-
-### Backend
-- Python/Flask
-- SQLite
-- NetworkX (for network topology)
-- UCS SDK (for server management)
-- Custom middleware for DCIM integration
-
-### Frontend
-- HTML5/CSS3
-- Vanilla JavaScript with modular architecture
-- WebSocket (for real-time updates)
-- CSS Custom Properties for theming
-- Responsive design breakpoints
-
-### External Integrations
-- DCIM System
-- UCS Central
-- UCS Manager
-
-## Data Flow
-
-1. **Panel Data Flow**
-   ```
-   DCIM System -> Flask Server -> SQLite -> Frontend Display
-   Frontend Edit -> Flask Server -> DCIM System + SQLite
-   ```
-
-2. **Automation Flow**
-   ```
-   User Request -> Flask Server -> Automation Module -> Target System
-   Status Updates -> WebSocket -> Frontend Display
-   ```
-
-## Security Considerations
-
-- Authentication required for all operations
-- Classification-based access control
-- Secure WebSocket connections
-- Input validation and sanitization
-
-## Future Considerations
-
-1. **Scalability**
-   - Potential migration to a more robust database
-   - Microservices architecture for automation tasks
-   - Load balancing for multiple server rooms
-
-2. **Features**
-   - Advanced network topology visualization
-   - Automated panel connection verification
-   - Enhanced reporting capabilities
-   - Real-time monitoring dashboard
-
-3. **Integration**
-   - Additional automation capabilities
-   - Extended DCIM system integration
-   - Support for different server management systems
-
-## Notes
-Currently, some services are not active in the network, and the interface operates in a limited capacity. The architecture is designed to be modular, allowing for easy activation of services when they become available in the network.
-
-## Development Guidelines
-- Modular JavaScript architecture
-- CSS naming conventions and component isolation
-- Error handling best practices
-- Hebrew language support throughout the application
-- Mobile-first responsive design approach
-- Progressive enhancement for features
+[Install, verify and run the application](../README.md)

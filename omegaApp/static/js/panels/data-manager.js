@@ -25,11 +25,11 @@ export async function loadData(howChange) {
 
         const data = await response.json();
 
-        if (howChange === "room") {
+        if (howChange === "room" || !howChange && !rackSelect.value) {
             updateFilterForm(data.filterData);
         }
         updatePanelsTable(data.panelsData);
-        filterInput.value = "";
+
         
     } catch (error) {
         handleError(error, 'שגיאה בטעינת הנתונים');
@@ -39,137 +39,58 @@ export async function loadData(howChange) {
 }
 
 function buildFilters(howChange) {
-    let filterRoom = "";
-    let filterRack = "";
-    let filterTextInput = "";
-    
-    if (howChange) {
-        filterRoom = howChange === "rack" || howChange === "room" ? roomSelect.value : "";
-        filterRack = howChange === "rack" ? rackSelect.value : "";
-        filterTextInput = howChange === "textInput" ? filterInput.value : "";
-    } else {
-        filterRoom = roomSelect.value;
-        filterRack = rackSelect.value;
-        filterTextInput = filterInput.value;
-    }
-
-    return {
-        filterRoom,
-        filterRack,
-        filterTextInput
-    };
+    if (howChange === "room") rackSelect.value = "";
+    return { filterRoom: roomSelect.value, filterRack: rackSelect.value, filterTextInput: filterInput.value.trim() };
 }
 
-function updateFilterForm(filterRackData) {
-    rackSelect.innerHTML = '<option value="">כל המסדים</option>';
-    if (filterRackData) {
-        filterRackData.forEach(rack => {
-            rackSelect.insertAdjacentHTML("beforeend", `<option value="${rack}">${rack}</option>`);
-        });
-    }
+function updateFilterForm(racks) {
+    rackSelect.replaceChildren(new Option('כל המסדים', ''));
+    for (const rack of racks || []) rackSelect.add(new Option(rack, rack));
 }
 
-function updatePanelsTable(panelsData) {
-    const tableBody = document.getElementById("panels-table");
-    if (!tableBody) return;
-
-    tableBody.innerHTML = "";
-
-    panelsData.forEach(panel => {
-        const row = createTableRow(panel);
-        tableBody.insertAdjacentHTML("beforeend", row);
-    });
-
-    initializeEditButtons();
-}
-
-function createTableRow(panel) {
-    const portsRemaining = formatPortsRemaining(panel.how_many_ports_remain);
-    const status = formatStatus(panel.status);
-
-    return `
-        <tr>
-            <td>
-                <button type="button" class="edit-btn" data-row-id="${panel.dcim_id}">🖊</button>
-            </td>
-            <td style="max-width: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;"
-                title="${panel.dcim_id}">${panel.dcim_id}</td>
-            <td>${panel.room || ""}</td>
-            <td>${panel.name || ""}</td>
-            <td>${panel.rack || ""}</td>
-            <td>${panel.u || ""}</td>
-            <td>${panel.interface || ""}</td>
-            <td>${panel.size || ""}</td>
-            <td>${panel.destination || ""}</td>
-            ${status}
-            <td>${portsRemaining}</td>
-            <td>${panel.classification || ""}</td>
-            <td>${formatDate(panel.date_created)}</td>
-            <td>${formatDate(panel.date_updated)}</td>
-        </tr>
-    `;
-}
-
-function formatPortsRemaining(portsData) {
-    if (!portsData) return "";
-    
-    return portsData.split(',').map(destAndPorts => {
-        const [dest, ports] = destAndPorts.split(': ');
-        if (!dest) return "";
-        
-        const style = parseInt(ports) < 5 ? "color:red;" : "";
-        return `<span style="${style}">${dest}: ${ports}</span>`;
-    }).join('');
-}
-
-function formatStatus(status) {
-    if (status === "1" || status === "True") {
-        return '<td>✔</td>';
-    } else if (status === "0" || status === "False") {
-        return '<td>❌</td>';
-    }
-    return '<td></td>';
-}
-
-function initializeEditButtons() {
-    const editButtons = document.querySelectorAll('.edit-btn');
-    editButtons.forEach(button => {
-        button.removeEventListener('click', handleEditClick); // Remove existing listeners
+function updatePanelsTable(panels) {
+    const table = document.getElementById('panels-table');
+    const fragment = document.createDocumentFragment();
+    const syncLabels = { pending: 'ממתין לסנכרון', paused: 'סנכרון מושהה', conflict: 'נדרשת בדיקת התנגשות', terminal: 'שגיאת סנכרון' };
+    for (const panel of panels) {
+        const row = document.createElement('tr');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'edit-btn';
+        button.dataset.rowId = panel.dcim_id;
+        button.textContent = '🖊';
+        button.setAttribute('aria-label', 'עריכת ' + (panel.name || panel.dcim_id));
         button.addEventListener('click', handleEditClick);
-    });
+        const actionCell = row.insertCell();
+        if (table.dataset.canEdit === "1") actionCell.append(button);
+        const status = { '1': '✔', true: '✔', '0': '❌', false: '❌' }[String(panel.status).toLowerCase()] || '';
+        const counts = Object.entries(panel.port_counts || {}).map(([dest, n]) => dest + ': ' + n);
+        const availability = counts.length ? counts.join(', ') : panel.measurement_state === 'invalid' ? 'נתון לא תקין' : 'לא ידוע';
+        const sync = panel.inventory_missing ? 'חסר במלאי האחרון' : syncLabels[panel.sync_state] || '';
+        const values = [panel.dcim_id, panel.room, panel.name, panel.rack, panel.u, panel.interface, panel.size,
+            panel.destination, status, availability, panel.classification, formatDate(panel.date_created),
+            formatDate(panel.date_updated), sync, formatDate(panel.last_seen_at)];
+        for (const value of values) row.insertCell().textContent = value ?? '';
+        fragment.append(row);
+    }
+    table.replaceChildren(fragment);
 }
 
-// CSV Export functionality
+function csvCell(cell) {
+    let value = cell.textContent;
+    if (/^[\t\r\n]|^\s*[=+@-]/.test(value)) value = "'" + value;
+    return '"' + value.replaceAll('"', '""') + '"';
+}
+
 export function downloadAsCSV() {
-    const table = document.querySelector('table');
-    let csv = [];
-
-    // Headers (skipping first column - edit button)
-    const headers = Array.from(table.querySelectorAll('th'))
-        .slice(1)
-        .map(header => header.textContent.trim());
-    
-    csv.push(`\uFEFF${headers.join(',')}`);
-
-    // Rows (skipping first column - edit button)
-    const rows = table.querySelectorAll('tr');
-    rows.forEach(row => {
-        const cells = row.querySelectorAll('td');
-        if (cells.length) {
-            const rowData = Array.from(cells)
-                .slice(1)
-                .map(cell => cell.textContent.trim());
-            csv.push(rowData.join(','));
-        }
-    });
-
-    // Create and trigger download
-    const csvContent = csv.join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=UTF-16LE;' });
+    const table = document.getElementById('panels-table').closest('table');
+    const csv = Array.from(table.rows, row => Array.from(row.cells).slice(1).map(csvCell).join(','));
+    const blob = new Blob(['\uFEFF', csv.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.setAttribute('download', 'table_data.csv');
+    link.download = 'panels.csv';
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
-} 
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}

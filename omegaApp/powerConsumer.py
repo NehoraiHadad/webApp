@@ -8,8 +8,9 @@ from flask import (
     current_app,
 )
 
-import requests
-from .modules.dcim_client import DCIMClient
+from decimal import Decimal, ROUND_HALF_UP
+from .modules.server_manager import server_manager
+from .modules.inventory_fields import number
 
 bp = Blueprint("powerConsumer", __name__, url_prefix="/powerConsumer")
 
@@ -64,95 +65,69 @@ MOCK_ASSETS = {
 
 @bp.route("/search", methods=("POST",))
 def search():
-    query = request.form["query"]
-    assets_type = request.form["selectType"]
-    error, assets = fetch_assets(query, assets_type)
-
-    if error is not None:
+    query = request.form.get("query", "").strip()
+    asset_type = request.form.get("selectType", request.form.get("type", "server"))
+    if not query:
+        flash("נא להזין ערך לחיפוש")
+        return redirect(url_for("index"))
+    error, assets = fetch_assets(query, asset_type)
+    if error:
         flash(error)
         return redirect(url_for("index"))
+    estimates = {
+        key: estimate_costs(item.get("power_consumer", {}).get("estimatedLoad"))
+        for key, item in (assets or {}).items()
+    }
+    return render_template(
+        "powerConsumer/powerConsumer.html", assets=assets or {}, estimates=estimates
+    )
 
-    if not assets:
-        assets = {}
 
-    return render_template("powerConsumer/powerConsumer.html", assets=assets)
+def estimate_costs(watts):
+    watts = number(watts)
+    if watts is None or watts < 0:
+        return None
+    price = Decimal(str(current_app.config.get("POWER_PRICE_PER_KWH", 0.4)))
+    factor = Decimal(str(current_app.config.get("POWER_OVERHEAD_FACTOR", 1.7)))
+    hourly = Decimal(str(watts)) * price / 1000
+    periods = (("שעה", 1), ("יום", 24), ("30 ימים", 720), ("365 ימים", 8760))
+
+    def amounts(multiplier):
+        return [
+            float(
+                (hourly * hours * multiplier).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            )
+            for _, hours in periods
+        ]
+
+    return {
+        "labels": [label for label, _ in periods],
+        "basicCosts": amounts(1),
+        "totalCosts": amounts(factor),
+        "powerValue": watts,
+        "tariff": float(price),
+        "overhead": float(factor),
+    }
 
 
 def fetch_assets(query: str, assets_type: str = None):
     try:
-        # For development/testing, return mock data
-        if current_app.config.get("USE_FIXTURES"):
-            # Filter mock assets based on query (case-insensitive)
-            filtered_assets = {
-                k: v
-                for k, v in MOCK_ASSETS.items()
-                if query.lower() in v["data"]["name"].lower()
+        error, assets = server_manager.search_servers(query, assets_type or "server")
+        if assets or not current_app.config.get("USE_FIXTURES"):
+            return error, assets
+        # Retain the original power search fixture identifiers.
+        filtered_assets = {
+            k: v
+            for k, v in MOCK_ASSETS.items()
+            if v["basic_data"]["type"] == assets_type
+            and (
+                query.lower() in v["data"]["name"].lower()
                 or query.lower() in (v["data"]["serialNumber"] or "").lower()
-            }
-            return None, filtered_assets if filtered_assets else None
-
-        # Original production code
-        error, assets = search_assets(query, assets_type)
-        if error is None and assets:
-            assets_data_dict = get_all_asset_info_by_ids(assets)
-            if assets_type == "server":
-                assets_data_dict = get_power_consumer_items(assets_data_dict)
-            return error, assets_data_dict
-        return error, None
-    except Exception as e:
-        print(f"Error in fetch_assets: {str(e)}")
-        return "אירעה שגיאה בעת אחזור הנתונים", None
-
-
-def search_assets(query: str, assets_type: str = None, returnItemsLimit: int = 100):
-    try:
-        rows = DCIMClient().get_all_assets(
-            limit=returnItemsLimit, type=assets_type, query=query
-        )
-    except (ValueError, requests.RequestException):
-        return "שירות DCIM אינו זמין", []
-    excluded = {
-        "generic-equipment",
-        "rack-mount-pdu",
-        "rack",
-        "patch-panel",
-        "server-room",
-    }
-    assets = [
-        row
-        for row in rows
-        if row.get("type") == assets_type or row.get("type") not in excluded
-    ]
-    return (None if assets else "לא מצאתי מה שחיפשת..."), assets
-
-
-def get_all_asset_info_by_ids(assets: list):
-    client = DCIMClient()
-    return {
-        asset["id"]: {
-            "basic_data": asset,
-            "data": client.get_asset_details(asset["id"]),
+            )
         }
-        for asset in assets
-    }
-
-
-def get_power_consumer_items(assets_data_dict: dict):
-
-    for id in assets_data_dict:
-        power_consumer = get_power_consumer(assets_data_dict[id])
-        assets_data_dict[id]["power_consumer"] = power_consumer
-
-    return assets_data_dict
-
-
-def get_power_consumer(data: dict):
-    try:
-        power_consumer = {}
-        power_consumer_data = data.get("data", {}).get("powerConsumer", {})
-        power_consumer["estimatedLoad"] = power_consumer_data.get("estimatedLoad")
-        power_consumer["max"] = power_consumer_data.get("nameplate")
-        return power_consumer
-    except Exception as e:
-        print(f"Error in get_power_consumer: {str(e)}")
-        return {"estimatedLoad": None, "max": None}
+        return None, filtered_assets
+    except (ValueError, TypeError):
+        current_app.logger.exception("Invalid DCIM power data")
+        return "אירעה שגיאה בעת אחזור הנתונים", None
