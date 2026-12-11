@@ -113,6 +113,26 @@ node tests/dashboard.cjs
 
 בדיקות הדפדפן מפעילות שרת זמני על loopback עם מסד ייעודי. אפשר לבחור Chromium קיים באמצעות `CHROMIUM_BIN` ואת מפרש הבדיקות באמצעות `PYTHON`. תהליך ה־CI בודק את Python 3.11 ו־3.12, בנייה חוזרת של נכסי הדפדפן ובדיקת Chromium.
 
+### מעבדת אינטגרציה ל־UCS Central ול־Jira Cloud
+
+המעבדה מפעילה את לקוח Cisco ואת ה־worker מול סימולטור XML על HTTPS מקומי. היא צריכה `openssl` ליצירת תעודת בדיקה ומשתמשת ב־SQLite זמני. נבדקים קריאת מלאי, אישור ויישום שלבים, המתנה לאישור תחזוקה, אימות רכיב והמשך בטוח כאשר תשובת כתיבה אבדה.
+
+```bash
+uv run --locked --extra test pytest tests/test_ucs_central_lab.py -k test_ucs_lab
+```
+
+לבדיקת Jira אמיתי, פתחו אתר פיתוח ופרויקט ייעודי עם סוג כרטיס שבו זמינים תיאור ותוויות. הגדירו `OMEGA_JIRA_LAB_URL` ככתובת האתר תחת `atlassian.net`, את מפתח הפרויקט ב־`OMEGA_JIRA_LAB_PROJECT`, את מזהה סוג הכרטיס ב־`OMEGA_JIRA_LAB_ISSUE_TYPE_ID` ואת חשבון הבדיקה ב־`OMEGA_JIRA_LAB_EMAIL`. ספקו דרך מנהל הסודות את `OMEGA_JIRA_LAB_TOKEN`, שמתאים להזדהות ישירה מול כתובת האתר. [אתר פיתוח](https://go.atlassian.com/cloud-dev) · [הזדהות ל־REST](https://developer.atlassian.com/cloud/jira/platform/basic-auth-for-rest-apis/)
+
+```bash
+uv run --locked --extra test pytest tests/test_ucs_central_lab.py -k test_jira_cloud_lab_readiness
+```
+
+אחרי שבדיקת הקריאה עוברת, הבדיקה המשולבת מריצה את UCS המדומה ויוצרת כרטיס אחד אמיתי עם הקידומת `[OmegaApp lab]` בפרויקט הבדיקה. היא בודקת שיוך, הרצה חוזרת וסנכרון. הכרטיס נשאר בפרויקט לעיון. אם הוגדר `OMEGA_JIRA_LAB_TRANSITION_ID`, היא תבדוק גם את מעבר הסטטוס הזה.
+
+```bash
+OMEGA_JIRA_LAB_WRITE=1 uv run --locked --extra test pytest -s tests/test_ucs_central_lab.py -k test_jira_cloud_with_ucs_lab
+```
+
 ## חיבור ל־EcoStruxure IT Advisor
 
 ממשק ה־REST המתאים לקוד הזה הוא של **EcoStruxure IT Advisor (ITA)**. התיעוד האינטראקטיבי שמגיש שרת ה־ITA נמצא ב־`https://<ITA-host>/api/current/docs/index.html`. שם אפשר לבדוק אילו פעולות, פרמטרים ואפשרויות `include` זמינים בגרסה המותקנת וברישיון הארגוני. בהגדרת `DCIM_BASE_URL=https://<ITA-host>` האפליקציה משתמשת ב־`/api/current`. אפשר להזין גם בסיס API מלא כדי להצמיד גרסה או לעבוד דרך נתיב של proxy. [הסבר בתמיכת Schneider](https://community.se.com/t5/EcoStruxure-IT-Forum/IT-advisor-REST-API/td-p/262252) · [דוגמת קריאת נכס עם custom_properties](https://community.se.com/t5/EcoStruxure-IT-Forum/Bug-In-API-AssetID/m-p/227917/highlight/true)
