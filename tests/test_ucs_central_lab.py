@@ -2,6 +2,7 @@
 
 import os
 import re
+import time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -270,7 +271,16 @@ def test_jira_cloud_with_ucs_lab(app, client, monkeypatch, request):
         )
         assert result.status_code == 200, result.json
         assert result.json["state"] == "confirmed"
-    sync = client.post("/issues/sync-jira")
-    assert sync.status_code == 200, sync.json
+    # Jira Cloud's enhanced search may take time to index a newly created issue.
+    deadline = time.monotonic() + 45
+    expected = {"id": report.json["id"], "jira_key": remote["key"]}
+    while True:
+        sync = client.post("/issues/sync-jira")
+        assert sync.status_code == 200, sync.json
+        if expected in sync.json["synced_issues"]:
+            break
+        if time.monotonic() >= deadline:
+            pytest.fail(f"Jira search did not return the lab issue {remote['key']}")
+        time.sleep(3)
     assert client.get(issue).json["jira_issue_id"] == remote_id
     print(f"Jira lab issue: {remote['key']}")
