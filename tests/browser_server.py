@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory() as root:
             "SERVERS_DATA_DIR": str(folder),
             "USE_FIXTURES": True,
             "DCIM_BASE_URL": None,
+            "DELL_IDRAC_TARGETS": {},
             "ACCOUNTS": {
                 "tester": {
                     "role": "admin",

@@ -33,6 +33,7 @@ def app(tmp_path):
             "SERVERS_DATA_DIR": str(tmp_path / "inventory"),
             "ACCOUNTS": accounts,
             "DCIM_BASE_URL": None,
+            "DELL_IDRAC_TARGETS": {},
         }
     )
     with app.app_context():
@@ -48,40 +49,61 @@ def client(app):
 
 
 @pytest.fixture
-def ucs_https(tmp_path, monkeypatch):
-    """Serve local XML over TLS while keeping the SDK's HTTPS port and hostname."""
+def local_https(tmp_path, monkeypatch):
+    """Run an HTTPS fixture with a certificate trusted only by the test client."""
     binary = shutil.which("openssl")
     if not binary:
-        pytest.skip("Local UCS TLS tests require openssl")
-    host = "ucs-central.test"
-    key, cert = tmp_path / "key.pem", tmp_path / "cert.pem"
-    subprocess.run(
-        [
-            binary,
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-days",
-            "1",
-            "-subj",
-            f"/CN={host}",
-            "-addext",
-            f"subjectAltName=DNS:{host}",
-            "-keyout",
-            str(key),
-            "-out",
-            str(cert),
-        ],
-        check=True,
-        capture_output=True,
-    )
+        pytest.skip("Local HTTPS integration tests require openssl")
     no_proxy = os.getenv("no_proxy", os.getenv("NO_PROXY", ""))
-    bypass = ",".join(filter(None, (no_proxy, host, "127.0.0.1")))
+    bypass = ",".join(filter(None, (no_proxy, "ucs-central.test", "127.0.0.1")))
     monkeypatch.setenv("NO_PROXY", bypass)
     monkeypatch.setenv("no_proxy", bypass)
-    resolve = socket.getaddrinfo
+    running = []
+
+    def start(handler, *, name="127.0.0.1"):
+        key, cert = tmp_path / f"{name}-key.pem", tmp_path / f"{name}-cert.pem"
+        san = f"IP:{name}" if name == "127.0.0.1" else f"DNS:{name}"
+        subprocess.run(
+            [
+                binary,
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                f"/CN={name}",
+                "-addext",
+                f"subjectAltName={san}",
+                "-keyout",
+                str(key),
+                "-out",
+                str(cert),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        running.append((server, thread))
+        thread.start()
+        return server.server_port, str(cert)
+
+    yield start
+    for server, thread in running:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.fixture
+def ucs_https(local_https, monkeypatch):
+    """Keep the UCS SDK's HTTPS port and hostname at the XML endpoint."""
 
     def serve(respond):
         class Handler(BaseHTTPRequestHandler):
@@ -106,29 +128,16 @@ def ucs_https(tmp_path, monkeypatch):
             def log_message(self, *args):
                 pass
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cert, key)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        host = "ucs-central.test"
+        local_port, cert = local_https(Handler, name=host)
+        resolve = socket.getaddrinfo
 
         def local_resolution(name, port, *args, **kwargs):
             if name in (host, "127.0.0.1") and port == 443:
-                return resolve("127.0.0.1", server.server_port, *args, **kwargs)
+                return resolve("127.0.0.1", local_port, *args, **kwargs)
             return resolve(name, port, *args, **kwargs)
 
         monkeypatch.setattr(socket, "getaddrinfo", local_resolution)
-        return server, thread
+        return host, cert
 
-    running = []
-
-    def start(respond):
-        running.append(serve(respond))
-        return host, str(cert)
-
-    yield start
-    for server, thread in running:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=2)
+    return serve

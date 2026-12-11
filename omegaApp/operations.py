@@ -9,7 +9,8 @@ from flask.cli import with_appcontext
 
 from .db import get_db
 from .migrations.upgrade import SCHEMA_VERSION
-from .security import integration_write_allowed
+from .modules.redfish import RedfishError
+from .security import INTEGRATIONS, integration_write_allowed
 
 operations = Blueprint("operations", __name__)
 
@@ -34,10 +35,12 @@ def schema_status():
 def integration_status():
     cfg = current_app.config
     dcim = current_app.extensions["dcim_transport"]
+    dell = current_app.extensions["dell_inventory"]
     configured = {
         "ucs": all(
             cfg.get(k) for k in ("IP_CENTRAL", "USER_NAME_CENTRAL", "PASSWORD_CENTRAL")
         ),
+        "dell": dell.configured,
         "dcim": bool(dcim.base and cfg.get("DCIM_USER") and cfg.get("DCIM_PASSWORD")),
         "jira": bool(
             cfg.get("JIRA_SERVER")
@@ -48,8 +51,11 @@ def integration_status():
     }
     status = {}
     for key, ready in configured.items():
-        write = key != "model" and ready and integration_write_allowed(key)
+        write = key in INTEGRATIONS and ready and integration_write_allowed(key)
         status[key] = {"configured": ready, "write_enabled": write}
+    status["dell"]["target_count"] = len(dell.targets)
+    if dell.config_error:
+        status["dell"]["state"] = "configuration_error"
     if getattr(dcim, "contract_error", None):
         status["dcim"].update(
             configured=False, write_enabled=False, state="contract_error"
@@ -127,10 +133,16 @@ def database_status():
 
 
 @click.command("integration-check")
-@click.argument("service", type=click.Choice(("ucs", "jira", "dcim")))
+@click.argument("service", type=click.Choice(("ucs", "dell", "jira", "dcim")))
+@click.option("--target", help="Check only this Dell iDRAC alias.")
 @with_appcontext
-def integration_check(service):
+def integration_check(service, target):
     """Check one configured external connection using a read-only request."""
+    if target and service != "dell":
+        raise click.UsageError("--target is available for Dell check only")
+    if service == "dell":
+        check_dell(target)
+        return
     if not integration_status()[service]["configured"]:
         raise click.ClickException(f"{service} is not configured")
     try:
@@ -157,3 +169,37 @@ def integration_check(service):
             f"{service} read check failed ({type(exc).__name__})"
         ) from exc
     click.echo(f"{service} read check OK. {details}.")
+
+
+def check_dell(alias):
+    inventory = current_app.extensions["dell_inventory"]
+    if inventory.config_error:
+        raise click.ClickException("Dell iDRAC target configuration is invalid")
+    if not inventory.configured:
+        raise click.ClickException("Dell iDRAC is not configured")
+    if alias:
+        target = inventory.targets.get(alias.lower())
+        if target is None:
+            raise click.ClickException("Unknown Dell iDRAC alias")
+        targets = (target,)
+    else:
+        targets = inventory.targets.values()
+    failures = 0
+    for target in targets:
+        try:
+            report = inventory.read(target)
+        except RedfishError as error:
+            failures += 1
+            click.echo(
+                f"{target.alias}: Dell read check failed ({error.code})", err=True
+            )
+            continue
+        state = report["firmware_status"]
+        click.echo(
+            f"{target.alias}: Dell system identity verified. "
+            f"Firmware inventory: {state} ({len(report['firmware'])} entries)."
+        )
+        if state != "complete":
+            failures += 1
+    if failures:
+        raise click.ClickException(f"Dell read checks incomplete: {failures}")

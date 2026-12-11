@@ -19,6 +19,11 @@ def index():
             "name": "בדיקת טקסט",
             "description": "בדיקת שגיאות ושיפור קל של תחביר",
         },
+        {
+            "id": "dell",
+            "name": "שרתי Dell",
+            "description": "מלאי, בריאות וקושחה דרך iDRAC",
+        },
     ]
     return render_template("automations/index.html", cards=cards)
 

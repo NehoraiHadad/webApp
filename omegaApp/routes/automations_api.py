@@ -137,14 +137,19 @@ async def start_automation_api():
 async def search_server_api():
     """API endpoint for server search"""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(status="invalid", response="נתוני חיפוש לא תקינים"), 400
         criteria = data.get("search_type")
         query = data.get("search_term")
 
-        result = await search_server(criteria, query)
-        return jsonify(result), {"success": 200, "not_found": 404, "invalid": 400}.get(
-            result["status"], 502
-        )
+        result = await search_server(criteria, query, data.get("provider", "ucs"))
+        return jsonify(result), {
+            "success": 200,
+            "not_found": 404,
+            "invalid": 400,
+            "unavailable": 503,
+        }.get(result["status"], 502)
 
     except Exception as e:
         logger.error(f"API error searching server: {str(e)}")

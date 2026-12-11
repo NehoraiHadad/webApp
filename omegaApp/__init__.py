@@ -15,6 +15,7 @@ from .http_responses import register_responses
 from .llm_client import LLMClient
 from .logger_manager import LoggerManager
 from .modules.dcim_client import check_dcim
+from .modules.dell_inventory import DellInventory
 from .panel_ports import sync_ports
 from .operations import database_status, integration_check, operations
 from .roster_service import validate_roster_config
@@ -91,6 +92,7 @@ def create_app(test_config=None):
     from .server_upgrade import ServerUpgrade
 
     app.extensions["dcim_transport"] = DCIMTransport(app.config)
+    app.extensions["dell_inventory"] = DellInventory(app.config)
     app.llm_client = LLMClient(app.config["API_KEY"], app.config["MODEL_NAME"])
     app.automationManager = AutomationManager(app)
     app.automationManager.register_automation("server_upgrade", ServerUpgrade)

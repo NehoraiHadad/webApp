@@ -75,6 +75,7 @@ flask --app omegaApp sync-panel-ports --watch --interval 30
 | שירות | הגדרות |
 | --- | --- |
 | UCS Central | `CENTRAL` כשם מארח, `CENTRAL_USER_NAME`, `CENTRAL_PASSWORD`, חבילת CA פנימית ב־`UCS_CA_BUNDLE` לפי צורך, ו־`UCS_COMPATIBILITY_RULES` |
+| Dell iDRAC | `DELL_IDRAC_TARGETS` עם כתובות HTTPS ו־Service Tags, `DELL_IDRAC_USER`, `DELL_IDRAC_PASSWORD` ו־`DELL_IDRAC_CA` לפי צורך |
 | DCIM | `DCIM_BASE_URL` ב־HTTPS, `DCIM_USER`, `DCIM_PASSWORD`. עבור רשות אישורים פנימית הגדירו את נתיב חבילת האישורים ב־`DCIM_CA` |
 | Jira | `JIRA_DEPLOYMENT` עם `cloud` או `data_center`, `JIRA_SERVER`, `JIRA_API_TOKEN`, `JIRA_DEFAULT_PROJECT` כמפתח פרויקט ו־`JIRA_EMAIL` עבור Cloud או מצב `legacy`. להגדיר מזהי פרויקט וסוג כרטיס ל־Platform, או `JIRA_SERVICE_DESK_ID` ו־`JIRA_REQUEST_TYPE_ID` ל־JSM. `JIRA_CA` מאפשר חבילת CA פנימית |
 | צ׳אט ובדיקת טקסט | `MODEL_URL` לכתובת בסיס תואמת OpenAI, `MODEL_NAME`, ולשירות שדורש הזדהות גם `MODEL_API_KEY` |
@@ -86,6 +87,7 @@ flask --app omegaApp sync-panel-ports --watch --interval 30
 
 ```bash
 flask --app omegaApp integration-check ucs
+flask --app omegaApp integration-check dell
 flask --app omegaApp integration-check jira
 flask --app omegaApp integration-check dcim
 ```
@@ -97,6 +99,17 @@ flask --app omegaApp integration-check dcim
 `/health/ready` מציג מוכנות של סכמת SQLite. מסך הלוגים מציג סטטוס תפעולי למנהלים עם `ops.read`. הלוגים נכתבים ב־UTC ל־stdout ולקובץ נפרד לכל תהליך. `OMEGA_LOG_FILE` קובע נתיב בסיס לקבצים. בפריסה מנוהלת כדאי לאסוף stdout במערכת הרישום הארגונית ולהגדיר את תקופת השמירה לארכיונים.
 
 ייצוא תורנויות משייך את האירוע ליום ולזהות הלוח. אם הוזנו ל־Outlook אירועי ICS מגרסה קודמת, בדקו את הייבוא המעודכן ביומן בדיקה לפני ייבוא חוזר ליומן פעיל.
+
+### שרתי Dell PowerEdge דרך iDRAC
+
+הגדירו את `DELL_IDRAC_TARGETS` כעצם JSON שממפה כינוי לכתובת הניהול ול־Service Tag הצפוי. הכינוי וה־Service Tag חייבים להיות ייחודיים. הגדירו חשבון iDRAC עם הרשאות קריאה בכל היעדים. אם התעודות חתומות בידי CA פנימי, הצביעו על חבילת התעודות באמצעות `DELL_IDRAC_CA`.
+
+```bash
+export DELL_IDRAC_TARGETS='{"rack-01":{"url":"https://idrac-rack-01.example","service_tag":"LAB1234"}}'
+flask --app omegaApp integration-check dell --target rack-01
+```
+
+במסך האוטומציות פתחו את **שרתי Dell** וחפשו לפי כינוי או Service Tag. המערכת מאמתת את זהות השרת ומציגה דגם, מצב חשמל ובריאות, גרסת BIOS ומלאי קושחה שזמין דרך `UpdateService`. כשמלאי הרכיבים חלקי או חסר, הוא מסומן בהתאם ופרטי השרת נשארים זמינים. הבדיקה בשורת הפקודה בודקת את כל היעדים כשלא מציינים `--target`, ומחזירה שגיאה אם אחד מהם לא השיב עם מלאי מלא. פעולות Dell זמינות לקריאה בלבד. [תיעוד ודוגמאות Dell Redfish](https://github.com/dell/iDRAC-Redfish-Scripting)
 
 ## בנייה ובדיקות
 

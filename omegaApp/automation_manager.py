@@ -91,6 +91,11 @@ class AutomationManager:
             raise ValueError("Unknown automation type")
         if not isinstance(params, dict):
             raise ValueError("Missing automation parameters")
+        if (
+            automation_type == "server_upgrade"
+            and params.get("provider", "ucs") != "ucs"
+        ):
+            raise ValueError("This firmware workflow accepts only Cisco UCS servers")
         version = params.get("firmware_version") or params.get("data")
         fields = [params.get("server_name"), params.get("serial_number"), version]
         if not all(isinstance(v, str) and v.strip() for v in fields):

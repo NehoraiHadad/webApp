@@ -11,12 +11,13 @@ flowchart LR
     DB --> Jobs["Persisted work and events"]
     Jobs --> Workers["Workers"]
     Workers --> Clients
-    Clients --> Systems["UCS Central, IT Advisor, Jira and model"]
+    Clients --> Systems["UCS Central, Dell iDRAC, IT Advisor, Jira and model"]
 ```
 
 | Domain | Application boundary | External contract |
 | --- | --- | --- |
 | UCS | The planner binds server serial, registered domain, profile, policy and approved compatibility rules. The manager persists the plan, approval and history. The worker revalidates before dispatch and verifies the result after reconciliation. | Cisco UCS Central XML and effective maintenance policy. TLS uses the configured trust bundle and the transport limits connection and read times. |
+| Dell iDRAC | The hardware lookup selects a configured target by alias or Service Tag. The Dell adapter verifies live identity before returning health, power and firmware facts. | Read-only Redfish over verified HTTPS. The shared Redfish transport follows resource links within the configured origin and bounds collection reads. |
 | IT Advisor | Inventory is staged before it is applied. A durable panel queue holds desired changes and the expected ITA values. The route engine and reservation path share normalized port data. | The local Swagger describes search capabilities. Extra sensor and custom-property behavior must be validated for the installed version and service account. |
 | Jira | Local reporting is independent of availability. A persisted request and correlation value track creation, conflicts and uncertain outcomes. Synchronization persists progress after pages are processed. | Cloud and Data Center differ in authentication, search and field payloads. JSM request types use the request API. |
 | Inventory and power | Normalize measurements and identifiers before presenting them to dashboards or synchronizing with ITA. Retain provenance and last-known-good state. | JSON inventory from the configured drop directory. Read file timestamps and validate fields before replacing the local snapshot. |

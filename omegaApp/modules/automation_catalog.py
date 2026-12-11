@@ -1,10 +1,12 @@
-"""Read-only UCS catalog shared by API and assistant actions."""
+"""Read-only hardware lookup shared by the automation API and assistant."""
 
 import logging
 
 from flask import current_app
 
 from . import update_firmware_server
+from .dell_inventory import ALIAS, TAG
+from .redfish import RedfishError
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +78,39 @@ MOCK_FIRMWARE_LIST = [
 ]
 
 
-async def search_server(criteria: str, query: str) -> dict:
+def search_dell(criteria, query):
+    pattern = {"name": ALIAS, "serial_number": TAG}.get(criteria)
+    if not pattern or not pattern.fullmatch(query):
+        return {
+            "status": "invalid",
+            "response": "יש להזין כינוי iDRAC או Service Tag תקין",
+        }
+    inventory = current_app.extensions["dell_inventory"]
+    if not inventory.configured:
+        return {
+            "status": "unavailable",
+            "code": "dell_unconfigured",
+            "response": "חיבור Dell iDRAC אינו מוגדר",
+        }
+    try:
+        result = inventory.find(criteria, query)
+    except RedfishError as error:
+        logger.warning("Dell inventory read failed (%s)", error.code)
+        return {
+            "status": "error",
+            "code": f"dell_{error.code}",
+            "response": (
+                "זהות השרת ב־iDRAC אינה תואמת ל־Service Tag שהוגדר"
+                if error.code == "identity_mismatch"
+                else "קריאת המלאי מ־Dell iDRAC נכשלה"
+            ),
+        }
+    if result is None:
+        return {"status": "not_found", "response": "לא נמצא שרת Dell מוגדר"}
+    return {"status": "success", "data": result, "response": "נמצא שרת Dell"}
+
+
+async def search_server(criteria: str, query: str, provider: str = "ucs") -> dict:
     """
     Search for a server using the specified criteria and query.
     Can be used both as a module function and through the API.
@@ -89,14 +123,19 @@ async def search_server(criteria: str, query: str) -> dict:
         Dict with status, data and response message
     """
     try:
+        if (
+            not isinstance(criteria, str)
+            or not isinstance(query, str)
+            or not query.strip()
+            or provider not in ("ucs", "dell")
+        ):
+            return {"status": "invalid", "response": "חסר סוג חיפוש או ערך תקין"}
         criteria = {"serial": "serial_number", "id": "serial_number"}.get(
             criteria, criteria
         )
-        if (
-            criteria not in MOCK_SERVERS
-            or not isinstance(query, str)
-            or not query.strip()
-        ):
+        if provider == "dell":
+            return search_dell(criteria, query.strip())
+        if criteria not in MOCK_SERVERS:
             return {"status": "invalid", "response": "חסר סוג חיפוש או ערך תקין"}
         if current_app.config.get("USE_FIXTURES", False):
             if criteria in MOCK_SERVERS and query in MOCK_SERVERS[criteria]:

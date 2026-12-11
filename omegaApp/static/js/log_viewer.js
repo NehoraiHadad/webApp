@@ -145,10 +145,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const rows = [
                 ['סכמת מסד', report.database.ready ? 'עדכנית' : 'דורשת שדרוג'],
                 ...Object.entries(report.integrations).map(([key, service]) => [
-                    { ucs: 'UCS', dcim: 'DCIM', jira: 'Jira', model: 'מודל' }[key] || key,
+                    { ucs: 'UCS', dell: 'Dell iDRAC', dcim: 'DCIM', jira: 'Jira', model: 'מודל' }[key] || key,
                     service.configured
                         ? (service.write_enabled ? 'כתיבה מופעלת' : 'מוגדר')
-                        : (service.state === 'contract_error' ? 'מפרט API לא תקין' : 'הגדרה חסרה'),
+                        : ({contract_error: 'מפרט API לא תקין', configuration_error: 'הגדרה לא תקינה'}[service.state] || 'הגדרה חסרה'),
                 ]),
                 ['עדכון מלאי פאנלים', report.panel_inventory?.finished_at || 'אין תמונת מלאי'],
                 ...(report.worker_heartbeats || []).map(worker => [

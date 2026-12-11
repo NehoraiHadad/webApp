@@ -1,6 +1,7 @@
 import { AutomationModel } from './models/AutomationModel.js';
 import { ServerService } from './services/ServerService.js';
 import { AutomationUI } from './ui/AutomationUI.js';
+import { renderDellInventory } from './ui/dellInventory.js';
 import { AutomationCircle } from './components/AutomationCircle.js';
 import { showNotification } from '../core/notifications.js';
 
@@ -39,6 +40,7 @@ class AutomationManager {
         try {
             const cardTitle = document.querySelector(`.card[data-id="${cardId}"] .card-title`).textContent;
             this.ui.modalTitle.textContent = cardTitle;
+            this.ui.modalForm.onsubmit = null;
 
             if (cardId === "1") {
                 this.ui.modalForm.innerHTML = this.ui.getServerUpdateTemplate();
@@ -48,6 +50,8 @@ class AutomationManager {
             } else if (cardId === "3") {
                 this.ui.modalForm.innerHTML = this.ui.getTextCheckTemplate();
                 this.ui.initializeTextCheckForm();
+            } else if (cardId === 'dell') {
+                renderDellInventory(this.ui.modalForm, this.serverService);
             }
         } catch (error) {
             console.error('Error handling card click:', error);
@@ -56,10 +60,12 @@ class AutomationManager {
     }
 
     async initServerUpdateForm() {
+        const form = this.ui.modalForm.querySelector('.server-update-form');
         this.ui.showFWSpinner();
 
         try {
             const fwList = await this.serverService.pullFWList();
+            if (!form.isConnected) return;
             if (!fwList) {
                 throw new Error('לא התקבלה רשימת גרסאות');
             }
@@ -91,10 +97,11 @@ class AutomationManager {
                 });
             }
         } catch (error) {
+            if (!form.isConnected) return;
             console.error('Error initializing server update form:', error);
             showNotification(error.message || 'שגיאה בטעינת רשימת הגרסאות', 'error');
         } finally {
-            this.ui.hideFWSpinner();
+            if (form.isConnected) this.ui.hideFWSpinner();
         }
     }
 

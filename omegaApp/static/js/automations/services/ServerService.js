@@ -1,27 +1,18 @@
 import { utils } from '../../core/utils.js';
+import { appUrl, fetchJson } from '../../core/http.js';
 
 export class ServerService {
     constructor(baseUrl) {
         this.baseUrl = baseUrl;
     }
 
-    async findServer(searchType, searchTerm) {
-        try {
-            const response = await utils.fetchData(`${this.baseUrl}/api/automations/search_server`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    search_type: searchType,
-                    search_term: searchTerm
-                })
-            });
-            return response;
-        } catch (error) {
-            console.error('Error in findServer:', error);
-            throw error;
-        }
+    findServer(searchType, searchTerm, {provider = 'ucs', signal} = {}) {
+        return fetchJson(appUrl('/api/automations/search_server'), {
+            method: 'POST',
+            json: {search_type: searchType, search_term: searchTerm, provider},
+            signal,
+            allow: [400, 404, 502, 503],
+        });
     }
 
     async pullFWList() {
@@ -151,4 +142,4 @@ export class ServerService {
             throw error;
         }
     }
-} 
+}
