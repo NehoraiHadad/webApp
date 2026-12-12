@@ -20,7 +20,6 @@ new PanelStatistics();
 
 async function loadRooms() {
     try {
-        console.log('Starting to load rooms...');
         const response = await fetch('/panels/api/rooms');
 
         if (!response.ok) {
@@ -33,7 +32,6 @@ async function loadRooms() {
         }
 
         const rooms = await response.json();
-        console.log('Received rooms:', rooms);
 
         if (!Array.isArray(rooms)) {
             throw new Error('התקבל מבנה נתונים לא תקין מהשרת');
@@ -65,7 +63,6 @@ async function loadRooms() {
             roomSelect.appendChild(option);
         });
 
-        console.log('Successfully loaded rooms');
         return rooms;
 
     } catch (error) {
@@ -161,6 +158,11 @@ export async function initializeApp() {
 
         // Initialize remaining application functionality
         const { loadData } = await import('./data-manager.js');
+        const linkedRack = new URLSearchParams(location.search).get('rack')?.trim();
+        if (linkedRack) {
+            elements.rackSelect.add(new Option(linkedRack, linkedRack));
+            elements.rackSelect.value = linkedRack;
+        }
         await loadData();
 
     } catch (error) {

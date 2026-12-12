@@ -112,19 +112,19 @@ def test_dcim_exact_identity_and_stable_fields(monkeypatch):
     monkeypatch.setattr(
         client, "iter_assets", lambda *args: iter([{"id": "a", "serialNumber": "123"}])
     )
-    monkeypatch.setattr(
-        client,
-        "get_asset_details",
-        lambda id: {"id": id, "serial_number": "123", "name": "old"},
-    )
+    record = {"id": "a", "serial_number": "123", "name": "old"}
+    monkeypatch.setattr(client, "get_asset_details", lambda id: record.copy())
     sent = []
     monkeypatch.setattr(
         client, "update_asset", lambda id, payload: sent.append((id, payload))
     )
     data = {"serial": "123", "hostname": "new"}
     assert analyzer.analyze_server(data)["differences"][0]["field"] == "hostname"
-    assert analyzer.update_dcim(data, ["hostname"])["status"] == "success"
+    assert analyzer.update_dcim(data, ["hostname"])["status"] == "error"
     assert sent == [("a", {"name": "new"})]
+    monkeypatch.setattr(client, "update_asset", lambda id, payload: record.update(payload))
+    assert analyzer.update_dcim(data, ["hostname"])["status"] == "success"
+    assert analyzer.update_dcim(data, ["hostname"])["status"] == "no_updates"
     assert (
         analyzer.analyze_server({"location": {"data_center": "X"}})["status"]
         == "not_found"
@@ -148,6 +148,7 @@ def test_logs_apply_same_filter_to_current_and_archive(tmp_path, client, monkeyp
 def test_jira_timeout_reconciles_without_second_submission(app, client, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock
+
     from omegaApp.modules import issues
 
     jira = Mock()

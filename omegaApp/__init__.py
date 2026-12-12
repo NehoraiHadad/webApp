@@ -4,6 +4,7 @@ import os
 import secrets
 import tempfile
 from pathlib import Path
+
 from dotenv import load_dotenv
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -16,8 +17,8 @@ from .llm_client import LLMClient
 from .logger_manager import LoggerManager
 from .modules.dcim_client import check_dcim
 from .modules.dell_inventory import DellInventory
-from .panel_ports import sync_ports
 from .operations import database_status, integration_check, operations
+from .panel_ports import sync_ports
 from .roster_service import validate_roster_config
 from .security import allowed, authorize
 from .settings import deployment_options, validate_platform_config
@@ -87,7 +88,7 @@ def create_app(test_config=None):
     if not app.config["SECRET_KEY"]:
         app.config["SECRET_KEY"] = session_key(instance)
     LoggerManager(config_file="logging.json", log_file=app.config["LOG_FILE"])
-    from .automations import translation_manager
+    from .firmware_sync import firmware_sync
     from .routes import register_blueprints
     from .server_upgrade import ServerUpgrade
 
@@ -96,6 +97,8 @@ def create_app(test_config=None):
     app.llm_client = LLMClient(app.config["API_KEY"], app.config["MODEL_NAME"])
     app.automationManager = AutomationManager(app)
     app.automationManager.register_automation("server_upgrade", ServerUpgrade)
+    app.automationManager.register_automation("dell_upgrade", ServerUpgrade)
+    app.register_blueprint(firmware_sync)
     register_responses(app)
     app.before_request(authorize)
     db.init_app(app)
@@ -105,7 +108,5 @@ def create_app(test_config=None):
     app.cli.add_command(integration_check)
     app.register_blueprint(operations)
     register_blueprints(app)
-    with app.app_context():
-        translation_manager.refresh_translations()
 
     return app

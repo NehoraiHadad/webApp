@@ -1,61 +1,59 @@
-export function getTextCheckFormHTML() {
-    return `
-        <div class="text-check-form">
-            <div class="form-group">
-                <div class="input-header">
-                    <label for="input-text">הכנס טקסט לבדיקה:</label>
-                </div>
-                <div class="textarea-container">
-                    <textarea 
-                        id="input-text" 
-                        class="form-control-textarea" 
-                        rows="8" 
-                        placeholder="הכנס את הטקסט כאן..."
-                        required
-                    ></textarea>
-                    <div class="textarea-tools">
-                        <button type="button" id="clear-input-btn" class="tool-btn" title="נקה טקסט">
-                            <span>🗑️</span>
-                        </button>
-                        <button type="button" id="expand-input-btn" class="tool-btn" title="הרחב/כווץ">
-                            <span>⤢</span>
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="button-container">
-                <button type="button" id="check-text-button" class="btn-primary btn">
-                    <span>בדוק טקסט</span>
-                    <div class="spinner-small hidden" id="spinner-text-check"></div>
-                </button>
-            </div>
-
-            <div id="result-container">
-                <div class="result-header">
-                    <h3>הטקסט המתוקן:</h3>
-                </div>
-                <div class="result-content">
-                    <div class="textarea-container">
-                        <textarea 
-                            id="result-text" 
-                            class="form-control-textarea" 
-                            rows="8" 
-                            readonly
-                        ></textarea>
-                        <div class="textarea-tools">
-                            <button type="button" id="copy-result-btn" class="tool-btn" title="העתק תוצאה">
-                                <span>📋</span>
-                            </button>
-                            <button type="button" id="expand-result-btn" class="tool-btn" title="הרחב/כווץ">
-                                <span>⤢</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <p id="text-check-error" class="error hidden"></p>
+export function renderTextCheck(form, service) {
+    form.innerHTML = `
+        <label>טקסט לבדיקה<textarea rows="6" required dir="auto"></textarea></label>
+        <div class="automation-actions">
+            <button type="submit" class="primary">בדיקת טקסט</button>
+            <button type="reset">ניקוי</button>
         </div>
+        <p role="status"></p>
+        <section hidden>
+            <label>הטקסט המתוקן<textarea rows="6" readonly dir="auto"></textarea></label>
+            <button type="button">העתקה</button>
+        </section>
     `;
-} 
+    const input = form.querySelector('textarea');
+    const section = form.querySelector('section');
+    const output = section.querySelector('textarea');
+    const copy = section.querySelector('button');
+    const submit = form.querySelector('[type=submit]');
+    const message = form.querySelector('[role=status]');
+    const clear = () => {
+        section.hidden = true;
+        message.textContent = '';
+        copy.textContent = 'העתקה';
+    };
+    input.oninput = clear;
+    form.onreset = clear;
+    form.onsubmit = async event => {
+        event.preventDefault();
+        clear();
+        const text = input.value.trim();
+        if (!text) {
+            message.textContent = 'יש להזין טקסט לבדיקה.';
+            return;
+        }
+        submit.disabled = true;
+        message.textContent = 'בודק את הטקסט…';
+        try {
+            const data = await service.checkText(text);
+            if (input.value.trim() !== text) return;
+            output.value = data.result;
+            section.hidden = false;
+            message.textContent = '';
+        } catch (failure) {
+            message.textContent = failure.message;
+        } finally {
+            submit.disabled = false;
+        }
+    };
+    copy.onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(output.value);
+            copy.textContent = 'הועתק';
+        } catch {
+            output.select();
+            message.textContent = 'הטקסט סומן להעתקה ידנית.';
+        }
+    };
+    input.focus();
+}

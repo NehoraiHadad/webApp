@@ -158,6 +158,7 @@ def test_route_is_room_scoped_and_sorted_independently(app, client):
 
 def test_panel_edit_revision_and_deferred_sync(app, client, monkeypatch):
     from unittest.mock import Mock
+
     from omegaApp.panel_ports import deliver
 
     with app.app_context(), get_db() as db:
@@ -176,14 +177,18 @@ def test_panel_edit_revision_and_deferred_sync(app, client, monkeypatch):
     )
     assert client.get(path).json["name"] == "changed"
     api = Mock()
-    api.return_value.json.return_value = {"id": "p", "name": "initial"}
+    api.return_value.json.side_effect = [
+        {"id": "p", "name": "initial"},
+        {"id": "p", "name": "changed"},
+    ]
     api.return_value.headers = {}
     monkeypatch.setattr(app.extensions["dcim_transport"], "asset", api)
     with app.app_context():
         assert deliver("p")
         assert deliver("p")
-    assert api.call_count == 2
+    assert api.call_count == 3
     assert api.call_args_list[0].args == ("p",)
-    api.assert_called_with(
+    api.assert_any_call(
         "p", "PATCH", json=[{"op": "add", "path": "/name", "value": "changed"}]
     )
+    api.assert_called_with("p")

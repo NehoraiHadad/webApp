@@ -6,7 +6,7 @@
     background: var(--background-color);
 }
 
-.chat-window.active .chat-messages {
+.chat-window[open] .chat-messages {
     opacity: 1;
     transform: translateY(0);
 }

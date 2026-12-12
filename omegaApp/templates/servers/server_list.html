@@ -4,134 +4,70 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/features/search/search-results.css') }}">
 {% endblock %}
 
+{% macro reading(value) %}
+    <bdi>{{ (value|string + ' W') if value is number else 'אין נתון' }}</bdi>
+{% endmacro %}
+
 {% block content %}
-<div class="server-list-container">
-    <div class="search-results-header">
-        <h2>תוצאות חיפוש עבור: {{ search_query }}</h2>
-        <span class="results-count">נמצאו {{ servers|length }} {{ 'מסדים' if search_type == 'rack' else 'שרתים' }}</span>
+{% set is_rack = search_type == 'rack' %}
+<section class="asset-results">
+    <div class="asset-results-heading">
+        <h1>תוצאות עבור <bdi>{{ search_query }}</bdi> ({{ servers|length }})</h1>
+        {% if servers %}
+        <form method="post" action="{{ url_for('powerConsumer.search') }}">
+            <input type="hidden" name="query" value="{{ search_query }}">
+            <input type="hidden" name="type" value="{{ search_type }}">
+            <button type="submit">אומדן עלויות חשמל לתוצאות</button>
+        </form>
+        {% endif %}
     </div>
-
-    {% if servers %}
-    <form method="post" action="{{ url_for('powerConsumer.search') }}">
-        <input type="hidden" name="query" value="{{ search_query }}">
-        <input type="hidden" name="type" value="{{ search_type }}">
-        <button type="submit" class="btn">הצג אומדן עלויות חשמל</button>
-    </form>
-    <div class="servers-carousel" data-total-servers="{{ servers|length if servers else 0 }}">
-        {% for server_id, server in servers.items() %}
-        <div class="server-card" data-server-index="{{ loop.index0 }}" {% if not loop.first %}style="display: none;"{% endif %}>
-            <div class="server-info">
-                <div class="server-header">
-                    <h3>{{ server.data.name }}</h3>
-                    <span class="server-type">{{ 'מסד' if search_type == 'rack' else 'שרת' }}</span>
-                </div>
-                
-                <div class="server-details">
-                    <div class="detail-row">
-                        <span class="label">מזהה:</span>
-                        <span class="value">{{ server_id }}</span>
-                    </div>
-                    {% if search_type == 'rack' %}
-                    <div class="detail-row">
-                        <span class="label">חדר:</span>
-                        <span class="value">{{ server.basic_data.parentName or 'לא זמין' }}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="label">שורה:</span>
-                        <span class="value">{{ server.data.row or 'לא זמין' }}</span>
-                    </div>
-                    {% else %}
-                    <div class="detail-row">
-                        <span class="label">מסד:</span>
-                        <span class="value">{{ server.basic_data.rackName or 'לא זמין' }}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="label">מיקום:</span>
-                        <span class="value">{{ server.basic_data.parentName or 'לא זמין' }}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="label">דגם:</span>
-                        <span class="value">{{ server.data.modelName or 'לא זמין' }}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="label">מספר סידורי:</span>
-                        <span class="value">{{ server.data.serialNumber or 'לא זמין' }}</span>
-                    </div>
-                    {% endif %}
-                </div>
+    <div class="asset-results-grid">
+    {% for server_id, server in servers.items() %}
+        {% set asset = server.data %}
+        {% set basic = server.basic_data %}
+        {% set name = asset.name or basic.name or server_id %}
+        {% set serial = asset.serialNumber or basic.serialNumber %}
+        {% set has_serial = not is_rack and serial and serial|lower|trim not in ('n/a', 'unknown', 'none', 'null', '-', '—') %}
+        {% set rack = name if is_rack else basic.rackName %}
+        <article>
+            <h2><bdi>{{ name }}</bdi></h2>
+            <dl>
+                <dt>מזהה DCIM</dt><dd><bdi>{{ server_id }}</bdi></dd>
+                <dt>מיקום</dt><dd><bdi>{{ basic.parentName or '—' }}</bdi></dd>
+                {% if is_rack %}
+                <dt>שורה</dt><dd><bdi>{{ asset.row or basic.row or '—' }}</bdi></dd>
+                {% else %}
+                <dt>מסד</dt><dd><bdi>{{ rack or '—' }}</bdi></dd>
+                <dt>דגם</dt><dd><bdi>{{ asset.modelName or basic.modelName or '—' }}</bdi></dd>
+                <dt>מספר סידורי</dt><dd><bdi>{{ serial or '—' }}</bdi></dd>
+                {% endif %}
+                <dt>צריכה מוערכת</dt><dd>{{ reading(server.power_consumer.estimatedLoad) }}</dd>
+                <dt>הספק נקוב</dt><dd>{{ reading(server.power_consumer.max) }}</dd>
+            </dl>
+            <div class="asset-links">
+                {% if rack %}
+                <a href="{{ url_for('panels.index', rack=rack) }}">פאנלים במסד</a>
+                {% endif %}
+                {% if is_rack %}
+                <a href="{{ url_for('server_dashboard.index', rack=rack) }}">שרתים במסד</a>
+                {% elif has_serial %}
+                <a href="{{ url_for('server_dashboard.index', serial=serial) }}">פתיחה במלאי</a>
+                <span class="asset-firmware" data-serial="{{ serial }}"
+                      data-vendor="{{ asset.manufacturer or basic.manufacturer or '' }}"
+                      data-model="{{ asset.modelName or basic.modelName or '' }}"></span>
+                {% endif %}
             </div>
-
-            <div class="power-consumption">
-                <h4>צריכת חשמל</h4>
-                <div class="power-metrics">
-                    <div class="metric">
-                        <span class="label">צריכה מוערכת:</span>
-                        <span class="value">{{ (server.power_consumer.estimatedLoad|string + ' W') if server.power_consumer.estimatedLoad is number else 'אין נתון' }}</span>
-                    </div>
-                    <div class="metric">
-                        <span class="label">צריכה מקסימלית:</span>
-                        <span class="value">{{ (server.power_consumer.max|string + ' W') if server.power_consumer.max is number else 'אין נתון' }}</span>
-                    </div>
-                    <div class="power-usage-bar">
-                        <div class="progress-bar">
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        {% endfor %}
-        
-        <div class="carousel-navigation">
-            <button class="nav-button prev">&#8594;</button>
-            <span class="server-counter">
-                <span id="currentServer">1</span> מתוך <span id="totalServers">{{ servers|length }}</span>
-            </span>
-            <button class="nav-button next">&#8592;</button>
-        </div>
-    </div>
+            {% if has_serial %}
+            <details data-serial="{{ serial }}">
+                <summary>תקלות ושדרוגים</summary>
+                <div></div>
+            </details>
+            {% endif %}
+        </article>
     {% else %}
-    <div class="no-results">
-        <p>לא נמצאו {{ 'מסדים' if search_type == 'rack' else 'שרתים' }} התואמים לחיפוש</p>
+        <p>לא נמצאו {{ 'מסדים' if is_rack else 'שרתים' }} התואמים לחיפוש</p>
+    {% endfor %}
     </div>
-    {% endif %}
-</div>
-
-<script>
-    window.addEventListener('load', function() {
-        let currentIndex = 0;
-        const carousel = document.querySelector('.servers-carousel');
-        const totalServers = parseInt(carousel.dataset.totalServers);
-        
-        function navigateServers(direction) {
-            const serverCards = document.querySelectorAll('.server-card');
-            if (!serverCards.length) return;
-            
-            serverCards[currentIndex].style.display = 'none';
-            currentIndex = (currentIndex + direction + totalServers) % totalServers;
-            serverCards[currentIndex].style.display = 'grid';
-            document.getElementById('currentServer').textContent = currentIndex + 1;
-            updateNavigationButtons();
-        }
-        
-        function updateNavigationButtons() {
-            const prevButton = document.querySelector('.nav-button.prev');
-            const nextButton = document.querySelector('.nav-button.next');
-            
-            if (prevButton && nextButton) {
-                prevButton.disabled = currentIndex === 0;
-                nextButton.disabled = currentIndex === totalServers - 1;
-            }
-        }
-        
-        const prevButton = document.querySelector('.nav-button.prev');
-        const nextButton = document.querySelector('.nav-button.next');
-        
-        if (prevButton && nextButton) {
-            prevButton.addEventListener('click', () => navigateServers(-1));
-            nextButton.addEventListener('click', () => navigateServers(1));
-        }
-        
-        updateNavigationButtons();
-    });
-</script>
+</section>
+<script type="module" src="{{ url_for('static', filename='js/features/dashboard/searchResults.js') }}"></script>
 {% endblock %}

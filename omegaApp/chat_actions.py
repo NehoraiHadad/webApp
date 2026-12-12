@@ -25,6 +25,7 @@ def obj(properties, required=()):
 
 TEXT = {"type": "string", "minLength": 1, "maxLength": 256}
 BOOLEAN = {"type": "boolean"}
+PROVIDER = {**TEXT, "enum": ["ucs", "dell"]}
 
 
 def validate(schema, value):
@@ -77,8 +78,8 @@ def search_asset(query, search_type="server", include_details=True):
     }
 
 
-def lookup_server(search_type, search_term):
-    return search_server(search_type, search_term)
+def lookup_server(search_type, search_term, provider="ucs"):
+    return search_server(search_type, search_term, provider)
 
 
 def draft_result(draft):
@@ -93,9 +94,15 @@ def draft_result(draft):
 
 
 def draft(automation_type, params):
-    result = current_app.automationManager.prepare_automation(
-        automation_type, params, instance_id=g.get("chat_draft_id")
-    )
+    try:
+        result = current_app.automationManager.prepare_automation(
+            automation_type, params, instance_id=g.get("chat_draft_id")
+        )
+    except ValueError:
+        return {
+            "status": "invalid",
+            "response": "יש לבדוק את פרטי השרת ואת חבילת הקושחה שנבחרה",
+        }
     return draft_result(result)
 
 
@@ -147,9 +154,10 @@ ACTIONS = {
             "/api/automations/search_server",
             "upgrade_server",
             "automation.read",
-            "Look up a UCS server.",
+            "Look up a UCS server or a Dell iDRAC alias (name) or Service Tag (serial).",
             obj(
                 {
+                    "provider": PROVIDER,
                     "search_type": {
                         **TEXT,
                         "enum": ["name", "serial", "serial_number", "id", "location"],
@@ -159,27 +167,39 @@ ACTIONS = {
                 ["search_type", "search_term"],
             ),
             lookup_server,
-            ("name", "serial", "version"),
+            ("provider", "name", "serial", "model", "version", "bios_version"),
         ),
         Action(
             "/api/automations/pull-fw-list-package",
             "upgrade_server",
             "automation.read",
-            "List UCS firmware packages.",
-            obj({}),
+            "List firmware packages for UCS (default) or Dell.",
+            obj({"provider": PROVIDER}),
             get_firmware_versions,
-            ("name", "blade_bundle_version", "rack_bundle_version"),
+            (
+                "name",
+                "blade_bundle_version",
+                "rack_bundle_version",
+                "model",
+                "component",
+                "source_version",
+                "version",
+            ),
         ),
         Action(
             "/api/automations/prepare-automation",
             "upgrade_server",
             "automation.prepare",
-            "Create a draft for operator review. A separate manual approval is required to run it.",
+            "Create an upgrade draft using a package name in data. Set provider to dell for iDRAC. A separate manual approval is required to run it.",
             obj(
                 {
-                    "automation_type": {**TEXT, "enum": ["server_upgrade"]},
+                    "automation_type": {
+                        **TEXT,
+                        "enum": ["server_upgrade", "dell_upgrade"],
+                    },
                     "params": obj(
                         {
+                            "provider": PROVIDER,
                             "server_name": TEXT,
                             "serial_number": TEXT,
                             "data": TEXT,

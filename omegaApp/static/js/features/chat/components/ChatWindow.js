@@ -15,19 +15,21 @@ class ChatWindow {
     }
 
     createChatWindow() {
-        this.element = document.createElement('div');
+        this.element = document.createElement('dialog');
         this.element.className = 'chat-window';
+        this.element.id = 'chat-window';
+        this.element.setAttribute('aria-label', 'צ׳אט');
         this.element.innerHTML = `
             <div class="chat-header">
                 <span>עוזר צ'אט</span>
                 <div class="session-indicator"></div>
                 <div class="chat-header-buttons">
-                    <button class="history-button" aria-label="היסטוריית שיחות">
+                    <button class="history-button" aria-expanded="false" aria-label="היסטוריית שיחות">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
                         </svg>
                     </button>
-                    <button class="expand-button" aria-label="הגדל/הקטן חלון">
+                    <button class="expand-button" aria-pressed="false" aria-label="הגדל/הקטן חלון">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
                         </svg>
@@ -35,9 +37,9 @@ class ChatWindow {
                     <button class="close-button" aria-label="סגור צ'אט">✕</button>
                 </div>
             </div>
-            <div class="chat-messages"></div>
+            <div class="chat-messages" role="log" aria-label="הודעות"></div>
             <div class="chat-input-container">
-                <input type="text" class="chat-input" placeholder="הקלד הודעה...">
+                <input type="text" class="chat-input" aria-label="הודעה" placeholder="כתיבת הודעה…" dir="auto">
                 <button class="send-button" aria-label="שלח הודעה">
                     <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                         <path d="M22 2L11 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -65,16 +67,28 @@ class ChatWindow {
         expandButton.addEventListener('click', () => this.toggleExpand());
         sendButton.addEventListener('click', () => this.handleSend());
         
-        input.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') {
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.isComposing) {
                 this.handleSend();
             }
         });
         
+        this.element.addEventListener('cancel', event => {
+            event.preventDefault();
+            this.handleToggle();
+        });
         this.element.addEventListener('keydown', event => {
-            if (event.key === 'Escape') this.handleToggle();
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            if (this.element.querySelector('.history-menu')) {
+                this.closeHistory();
+                historyButton.focus();
+            } else this.handleToggle();
         });
         historyButton.addEventListener('click', () => this.showHistoryMenu());
+        this.element.addEventListener('focusin', event => {
+            if (!event.target.closest('.history-menu, .history-button')) this.closeHistory();
+        });
     }
 
     async handleSend() {
@@ -112,12 +126,20 @@ class ChatWindow {
     }
 
     toggleExpand() {
-        this.element.classList.toggle('expanded');
+        const expanded = this.element.classList.toggle('expanded');
+        this.element.querySelector('.expand-button').setAttribute('aria-pressed', String(expanded));
     }
 
     toggleVisibility() {
-        this.element.classList.toggle('active');
-        return this.element.classList.contains('active');
+        this.closeHistory();
+        if (this.element.open) {
+            this.element.close();
+            return false;
+        }
+        if (matchMedia('(max-width: 500px)').matches) this.element.showModal();
+        else this.element.show();
+        this.messageList.scrollToBottom();
+        return true;
     }
 
     updateMessages(messages) {
@@ -135,20 +157,35 @@ class ChatWindow {
         return this.messageList.addMessage(text, sender, isError);
     }
 
+    closeHistory() {
+        this.element.querySelector('.history-menu')?.remove();
+        this.element.querySelector('.history-button').setAttribute('aria-expanded', 'false');
+    }
+
     showHistoryMenu() {
         if (this.sending) return;
-        const existing = this.element.querySelector('.history-menu');
-        if (existing) { existing.remove(); return; }
+        if (this.element.querySelector('.history-menu')) {
+            this.closeHistory();
+            return;
+        }
         const menu = document.createElement('div');
         menu.className = 'history-menu';
-        const sessions = JSON.parse(sessionStorage.getItem(this.historyKey) || '[]');
-        for (const session of [{id:crypto.randomUUID(), lastMessage:'שיחה חדשה'}, ...sessions]) {
+        const sessions = [{id: crypto.randomUUID(), lastMessage: 'שיחה חדשה'}, ...this.recentSessions()];
+        for (const session of sessions) {
             const choice = document.createElement('button');
-            choice.textContent = session.lastMessage?.slice(0,60) || 'שיחה';
-            choice.addEventListener('click', () => { if (!this.sending) this.onSessionSwitch(session.id); menu.remove(); });
+            choice.textContent = session.lastMessage.slice(0, 60) || 'שיחה';
+            if (session.id === this.currentSession()) choice.setAttribute('aria-current', 'true');
+            choice.addEventListener('click', async () => {
+                if (this.sending) return;
+                this.closeHistory();
+                await this.onSessionSwitch(session.id);
+                this.element.querySelector('.chat-input').focus();
+            });
             menu.appendChild(choice);
         }
+        this.element.querySelector('.history-button').setAttribute('aria-expanded', 'true');
         this.element.prepend(menu);
+        menu.firstElementChild.focus();
     }
 }
 export default ChatWindow;

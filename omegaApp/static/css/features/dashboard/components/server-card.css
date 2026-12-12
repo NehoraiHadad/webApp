@@ -1,230 +1,76 @@
-/* Server Cards Grid */
 .servers-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-    gap: 1.5rem;
-    padding: 1.5rem;
-    margin: 0 auto;
-    max-width: 1600px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 295px), 1fr));
+    gap: 16px;
 }
 
-/* Server Card */
 .server-card {
-    background: var(--background-color-secondary-blur, #fff);
-    border-radius: 16px;
-    padding: 1.75rem;
-    cursor: pointer;
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.08));
     position: relative;
-    overflow: hidden;
+    background: white;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 18px;
     display: flex;
     flex-direction: column;
-    min-height: 320px;
+    gap: 14px;
+    overflow-wrap: anywhere;
 }
 
-.server-card::before {
-    content: '';
+.server-card:is(:focus-within, :hover) { border-color: var(--primary-color); }
+.server-card-heading, .server-card-actions, .server-card-metrics {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.server-card h2 { margin: 0; font-size: 1.12rem; }
+.server-card button, .server-details-btn {
+    color: var(--text-color);
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+}
+.server-card h2 button::after {
+    content: "";
     position: absolute;
     inset: 0;
-    background: radial-gradient(circle at var(--x, 50%) var(--y, 50%), 
-                rgba(var(--primary-rgb, 66, 153, 225), 0.08) 0%,
-                transparent 60%);
-    opacity: 0;
-    transition: opacity 0.3s ease;
-    pointer-events: none;
 }
 
-.server-card:hover {
-    transform: translateY(-4px);
-    border-color: rgba(var(--primary-rgb, 66, 153, 225), 0.3);
-    box-shadow: 
-        0 4px 12px rgba(0, 0, 0, 0.05),
-        0 8px 24px rgba(var(--primary-rgb, 66, 153, 225), 0.08);
+.server-card-heading > bdi, .server-card dt, .server-card-metrics {
+    font-size: .86rem;
+    color: var(--text-color-secondary);
 }
-
-.server-card:hover::before {
-    opacity: 1;
-}
-
-.server-card:active {
-    transform: translateY(-2px);
-}
-
-/* Card Header */
-.server-card-header {
-    text-align: center;
-    margin-bottom: 2rem;
-    position: relative;
-}
-
-.server-card-title {
-    font-size: 1.5rem;
-    font-weight: 600;
-    color: var(--text-primary, #2c3e50);
+.server-card dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 16px;
     margin: 0;
-    margin-bottom: 0.5rem;
-    transition: color 0.2s ease;
-}
-
-.server-card:hover .server-card-title {
-    color: var(--primary-color, #4299e1);
-}
-
-.server-card-ip {
-    color: var(--text-secondary, #718096);
-    font-size: 0.9rem;
-    opacity: 0.8;
-}
-
-/* Server Info */
-.server-card-content {
+    padding-block: 12px;
+    border-block: 1px solid var(--border-color);
     flex: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
+}
+.server-card dd { margin: 0; text-align: end; font-size: .92rem; }
+.server-card strong { color: var(--text-color); display: block; font-size: 1rem; }
+.server-card-actions { min-height: 36px; }
+.server-card-actions, .server-details-btn, .firmware-link {
+    color: var(--primary-color);
+    font-size: .92rem;
+    font-weight: 600;
 }
 
-.server-info-row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1rem;
-    margin-bottom: 1.5rem;
+.firmware-link {
+    display: block;
     position: relative;
+    background: #e4f4f1;
+    border-radius: 7px;
+    padding: 7px 12px;
+    text-decoration: none;
+    width: fit-content;
+    margin-inline: auto;
 }
-
-.server-info-row:last-of-type {
-    margin-bottom: 0;
-}
-
-.server-info-col {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 0.75rem 0.5rem;
-    transition: transform 0.2s ease;
-}
-
-.server-card:hover .server-info-col {
-    transform: translateY(-2px);
-}
-
-.info-label {
-    color: var(--text-secondary, #718096);
-    font-size: 0.85rem;
-    margin-bottom: 0.5rem;
-    font-weight: 500;
-    white-space: nowrap;
-}
-
-.info-value {
-    color: var(--text-primary, #2c3e50);
-    font-weight: 600;
-    font-size: 1.1rem;
-    transition: color 0.2s ease;
-    word-break: break-word;
-    text-align: center;
-    line-height: 1.3;
-    max-width: 100%;
-}
-
-.server-card:hover .info-value {
-    color: var(--primary-color, #4299e1);
-}
-
-/* Status Section */
-.server-status {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1rem;
-    margin-top: 2rem;
-    padding-top: 1.5rem;
-    border-top: 1px solid var(--border-color, rgba(0, 0, 0, 0.08));
-}
-
-.status-item {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    border-radius: 12px;
-    gap: 0.5rem;
-    transition: all 0.2s ease;
-    min-width: 0;
-}
-
-.server-card:hover .status-item {
-    transform: translateY(-2px);
-}
-
-.status-label {
-    font-size: 0.85rem;
-    color: var(--text-secondary, #718096);
-    font-weight: 500;
-    white-space: nowrap;
-}
-
-.status-value {
-    font-weight: 600;
-    font-size: 1.1rem;
-    white-space: nowrap;
-}
-
-/* Temperature Status Colors */
-.status-item.temperature {
-    background-color: var(--success-bg, rgba(72, 187, 120, 0.08));
-    border: 1px solid rgba(72, 187, 120, 0.2);
-}
-
-.status-item.temperature.warning {
-    background-color: var(--warning-bg, rgba(246, 173, 85, 0.08));
-    border: 1px solid rgba(246, 173, 85, 0.2);
-}
-
-.status-item.temperature.danger {
-    background-color: var(--danger-bg, rgba(245, 101, 101, 0.08));
-    border: 1px solid rgba(245, 101, 101, 0.2);
-}
-
-.status-item.consumption {
-    background-color: var(--info-bg, rgba(66, 153, 225, 0.08));
-    border: 1px solid rgba(66, 153, 225, 0.2);
-}
-
-/* RTL Support */
-[dir="rtl"] .server-card {
-    text-align: right;
-}
-
-/* Responsive Design */
-@media (max-width: 480px) {
-    .servers-grid {
-        grid-template-columns: 1fr;
-        gap: 1rem;
-        padding: 1rem;
-    }
-
-    .server-card {
-        padding: 1.25rem;
-        min-height: auto;
-    }
-
-    .server-card-title {
-        font-size: 1.25rem;
-    }
-
-    .server-info-row {
-        grid-template-columns: 1fr;
-        gap: 1.25rem;
-    }
-
-    .server-status {
-        grid-template-columns: 1fr;
-        gap: 1rem;
-    }
-
-    .info-value {
-        font-size: 1rem;
-    }
-} 
+.server-card .firmware-link { margin: 0; }
+.firmware-link:hover { background: var(--primary-color); color: white; }

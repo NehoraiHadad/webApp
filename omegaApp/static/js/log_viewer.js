@@ -153,13 +153,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 ['עדכון מלאי פאנלים', report.panel_inventory?.finished_at || 'אין תמונת מלאי'],
                 ...(report.worker_heartbeats || []).map(worker => [
                     {
-                        ucs: 'תהליך UCS', jira: 'תהליך Jira',
+                        ucs: 'תהליך שדרוגי Cisco ו־Dell', jira: 'תהליך Jira',
                         panel_sync: 'תהליך סנכרון פאנלים', inventory: 'תהליך אצוות מלאי',
                     }[worker.worker] || worker.worker,
                     new Date(worker.last_seen_at * 1000).toISOString(),
                 ]),
                 ...Object.entries(report.queues || {}).map(([key, counts]) => [
-                    { automations: 'אוטומציות', panel_sync: 'סנכרון פאנלים', jira_creations: 'יצירת כרטיסי Jira', inventory_batches: 'אצוות מלאי' }[key] || key,
+                    { automations: 'אוטומציות', firmware_sync: 'סנכרון קושחה ל־DCIM', panel_sync: 'סנכרון פאנלים', jira_creations: 'יצירת כרטיסי Jira', inventory_batches: 'אצוות מלאי' }[key] || key,
                     Object.entries(counts).map(([status, count]) => `${status}: ${count}`).join(' · ') || 'אין פריטים',
                 ]),
             ];

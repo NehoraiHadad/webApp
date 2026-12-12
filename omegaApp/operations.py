@@ -87,6 +87,9 @@ def operational_status():
             "automations": queue_summary(
                 db, "SELECT status, COUNT(*) FROM automations GROUP BY status"
             ),
+            "firmware_sync": queue_summary(
+                db, "SELECT status, COUNT(*) FROM firmware_sync GROUP BY status"
+            ),
             "panel_sync": queue_summary(
                 db, "SELECT state, COUNT(*) FROM panel_sync GROUP BY state"
             ),

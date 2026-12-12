@@ -1,29 +1,37 @@
-from typing import Dict
-
 from flask import Blueprint, current_app, g, jsonify, request
+from werkzeug.exceptions import BadRequest
 
 from omegaApp.automation_manager import owned_job, serialize_job
 from omegaApp.db import get_db
-from omegaApp.logger_manager import LoggerManager
 from omegaApp.modules.automation_catalog import (
-    MOCK_FIRMWARE_LIST as MOCK_FIRMWARE_LIST,
-)
-from omegaApp.modules.automation_catalog import (
-    MOCK_SERVERS as MOCK_SERVERS,
-)
-from omegaApp.modules.automation_catalog import (
+    MOCK_FIRMWARE_LIST,
+    MOCK_SERVERS,
     get_firmware_versions,
     search_server,
 )
 
-logger = LoggerManager().get_logger()
+__all__ = ["MOCK_FIRMWARE_LIST", "MOCK_SERVERS", "bp", "prepare_automation"]
 
 bp = Blueprint("automations_api", __name__, url_prefix="/api/automations")
 
 
+def json_body():
+    data = request.get_json()
+    if not isinstance(data, dict):
+        raise BadRequest("גוף הבקשה אינו תקין")
+    return data
+
+
+def job_id(body):
+    value = body.get("instance_id")
+    if not isinstance(value, str) or not value.strip():
+        raise BadRequest("חסר מזהה משימה")
+    return value
+
+
 @bp.post("/check-text")
 async def check_text():
-    text = request.get_json().get("text")
+    text = json_body().get("text")
     if not isinstance(text, str) or not text.strip():
         return jsonify(status="error", message="לא התקבל טקסט לבדיקה"), 400
     try:
@@ -45,185 +53,93 @@ async def check_text():
             ]
         )
         return jsonify(status="success", result=result)
-    except Exception:
+    except Exception:  # noqa: BLE001 - model clients expose vendor-specific failures
         return jsonify(status="error", message="שירות המודל אינו זמין"), 502
 
 
-async def prepare_automation(automation_type: str, params: Dict) -> Dict:
-    """
-    Prepare server upgrade automation.
-    Can be used both as a module function and through the API.
-
-    Args:
-        automation_type: Type of automation (e.g. 'server_upgrade')
-        params: Dictionary of automation parameters
-
-    Returns:
-        Dict with status, data and response message
-    """
+async def prepare_automation(automation_type: str, params: dict) -> dict:
+    """Create an owned draft. Approval requires a separate inventory preview."""
     try:
-        # Create automation instance
-        automationManager = current_app.automationManager
-        server_data = automationManager.prepare_automation(automation_type, params)
-
-        return {
-            "status": "success",
-            "data": server_data,
-            "response": f"הכנתי את תהליך השדרוג עבור שרת {params['server_name']}",
-        }
-
-    except Exception as e:
-        logger.error(f"Error preparing automation: {str(e)}")
+        job = current_app.automationManager.prepare_automation(automation_type, params)
+    except (ValueError, TypeError):
         return {
             "status": "error",
-            "response": "אירעה שגיאה בהכנת תהליך השדרוג",
+            "response": "יש לבדוק את פרטי השרת ואת חבילת הקושחה שנבחרה",
         }
+    return {
+        "status": "success",
+        "data": job,
+        "response": f"הכנתי את תהליך השדרוג עבור שרת {job['server_name']}",
+    }
 
 
-@bp.route("/prepare-automation", methods=["POST"])
+@bp.post("/prepare-automation")
 async def prepare_automation_api():
-    """API endpoint for preparing automation"""
-    try:
-        data = request.get_json()
-        if not data:
-            return jsonify(
-                {"status": "error", "response": "לא התקבלו נתונים בבקשה"}
-            ), 400
-
-        automation_type = data.get("automation_type")
-        if not automation_type:
-            return jsonify(
-                {"status": "error", "response": "לא צוין סוג האוטומציה"}
-            ), 400
-
-        params = data.get("params", {})
-
-        if not params or not isinstance(params, dict):
-            return jsonify({"status": "error", "response": "חסרים פרמטרים נדרשים"}), 400
-
-        result = await prepare_automation(automation_type, params)
-
-        # Log the result for debugging
-
-        return jsonify(result), 200 if result["status"] == "success" else 400
-
-    except Exception as e:
-        logger.error(f"API error preparing automation: {str(e)}")
-        return jsonify(
-            {
-                "status": "error",
-                "response": "אירעה שגיאה בהכנת האוטומציה",
-            }
-        ), 500
+    data = json_body()
+    result = await prepare_automation(data.get("automation_type"), data.get("params"))
+    return jsonify(result), 200 if result["status"] == "success" else 400
 
 
-@bp.route("/start-automation", methods=["POST"])
-async def start_automation_api():
-    """API endpoint for starting automation"""
-    data = request.get_json()
+@bp.post("/start-automation")
+def start_automation_api():
+    data = json_body()
+    instance_id = job_id(data)
     status = current_app.automationManager.change_state(
-        data.get("instance_id"),
-        "start",
-        data.get("automation_type"),
-        data.get("fingerprint"),
+        instance_id, "start", data.get("automation_type"), data.get("fingerprint")
     )
     return jsonify(
-        status="success",
-        data={"instance_id": data.get("instance_id"), "status": status},
+        status="success", data={"instance_id": instance_id, "status": status}
     ), 202
 
 
-@bp.route("/search_server", methods=["POST"])
+@bp.post("/search_server")
 async def search_server_api():
-    """API endpoint for server search"""
-    try:
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict):
-            return jsonify(status="invalid", response="נתוני חיפוש לא תקינים"), 400
-        criteria = data.get("search_type")
-        query = data.get("search_term")
-
-        result = await search_server(criteria, query, data.get("provider", "ucs"))
-        return jsonify(result), {
-            "success": 200,
-            "not_found": 404,
-            "invalid": 400,
-            "unavailable": 503,
-        }.get(result["status"], 502)
-
-    except Exception as e:
-        logger.error(f"API error searching server: {str(e)}")
-        return jsonify({"status": "error", "response": "אירעה שגיאה בחיפוש"}), 500
+    data = json_body()
+    result = await search_server(
+        data.get("search_type"), data.get("search_term"), data.get("provider", "ucs")
+    )
+    return jsonify(result), {
+        "success": 200,
+        "not_found": 404,
+        "invalid": 400,
+        "unavailable": 503,
+    }.get(result["status"], 502)
 
 
-@bp.route("/pull-fw-list-package", methods=["GET"])
+@bp.get("/pull-fw-list-package")
 async def get_firmware_versions_api():
-    """API endpoint for getting firmware versions"""
-    try:
-        result = await get_firmware_versions()
-        return jsonify(result), 200 if result["status"] == "success" else 502
-
-    except Exception as e:
-        logger.error(f"API error getting firmware versions: {str(e)}")
-        return jsonify({"status": "error", "response": "אירעה שגיאה בקבלת גרסאות"}), 500
+    result = await get_firmware_versions(request.args.get("provider", "ucs"))
+    return jsonify(result), {"success": 200, "invalid": 400}.get(result["status"], 502)
 
 
-@bp.route("/list")
+@bp.get("/list")
 def get_automations():
-    try:
-        user_id = g.username
-
-        logger.info(f"Getting automations for user: {user_id}")
-
-        db = get_db()
-        cursor = db.execute(
-            "SELECT * FROM automations WHERE user_id = ? AND isTracked = ?",
-            (user_id, True),
-        ).fetchall()
-        db.commit()
-
-        user_automations = {
-            row["instance_id"]: serialize_job(row) for row in cursor if row["isTracked"]
-        }
-
-        return jsonify(user_automations)
-
-    except Exception as e:
-        logger.error(f"Error getting automations list: {e}")
-        return jsonify({"error": f"Error getting automations: {str(e)}"}), 500
+    jobs = get_db().execute(
+        """SELECT a.*, f.status AS sync_status, f.attempts AS sync_attempts,
+                  f.asset_id AS sync_asset
+           FROM automations a LEFT JOIN firmware_sync f USING(instance_id)
+           WHERE a.user_id=? AND a.isTracked=1""",
+        (g.username,),
+    )
+    return jsonify({row["instance_id"]: serialize_job(row) for row in jobs})
 
 
-@bp.route("/unTrack_automation", methods=["POST"])
+@bp.post("/unTrack_automation")
 def unTrack_automation():
-    instance_id = request.json.get("instance_id")
-
-    if not instance_id:
-        return jsonify({"error": "Missing instance_id"}), 400
-
-    try:
-        db = get_db()
+    instance_id = job_id(json_body())
+    with get_db() as db:
         changed = db.execute(
-            "UPDATE automations SET isTracked = ? WHERE instance_id = ? AND user_id = ?",
-            (False, instance_id, g.username),
+            "UPDATE automations SET isTracked = 0 WHERE instance_id = ? AND user_id = ?",
+            (instance_id, g.username),
         )
-        db.commit()
-
         if not changed.rowcount:
             return jsonify(error="Automation not found"), 404
-        return (jsonify({"message": "Automation unTracked successfully"})), 200
-
-    except Exception as e:
-        logger.error(f"Unexpected error: {str(e)}")
-        return jsonify(error="Database operation failed"), 500
+    return jsonify(message="Automation unTracked successfully")
 
 
-@bp.route("/stop-automation", methods=["POST"])
+@bp.post("/stop-automation")
 def stop_automation():
-    instance_id = request.json.get("instance_id")
-
-    if not instance_id:
-        return jsonify({"error": "Missing instance_id"}), 400
-
+    instance_id = job_id(json_body())
     status = current_app.automationManager.change_state(instance_id, "stop")
     return jsonify(status=status), 202 if status == "stopping" else 200
 
@@ -235,7 +151,7 @@ def preview(job):
 
 @bp.post("/<job>/ack")
 def acknowledge_automation(job):
-    body = request.get_json()
+    body = json_body()
     current_app.automationManager.acknowledge(
         job, body.get("fingerprint"), body.get("attempt"), body.get("wait_event")
     )

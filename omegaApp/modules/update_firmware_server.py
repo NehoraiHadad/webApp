@@ -1,6 +1,7 @@
 import asyncio
 import time
 from contextlib import contextmanager
+from itertools import islice
 
 from flask import current_app
 
@@ -9,11 +10,15 @@ from omegaApp.db import get_db
 from omegaApp.logger_manager import LoggerManager
 from omegaApp.security import require_integration_write
 
-from .ucs_plan import (
+from .firmware import (
+    RecoveryRequired,
     ReviewRequired,
+    StopRequested,
+    validate_approval,
+)
+from .ucs_plan import (
     build_plan,
     component_readings,
-    fingerprint,
     get_firmware_version,
     server_matches,
     verify_health,
@@ -49,25 +54,42 @@ def inventory_handle():
 
 def lookup_server(criteria, query):
     with inventory_handle() as handle:
-        match = next(server_matches(handle, criteria, query), None)
-        if not match:
+        # Bound the follow-up profile and firmware reads for broad location queries.
+        limit = 20
+        matches = list(islice(server_matches(handle, criteria, query), limit + 1))
+        if not matches:
             return {"status": "not_found", "response": "לא נמצא שרת"}
-        kind, server = match
-        data = {
-            key: getattr(server, key)
-            for key in ("serial", "dn", "name", "usr_lbl", "local_id")
-        }
-        data.update(
-            ls_dn=server.assigned_to_dn,
-            id=server.server_id if kind == "ComputeBlade" else server.id,
-            version=get_firmware_version(handle, server.dn),
-            domain=get_domain_name(handle, server.assigned_to_dn),
-        )
+        if len(matches) > limit:
+            return {
+                "status": "invalid",
+                "response": "נמצאו שרתים רבים. יש לצמצם את החיפוש לפי שם או מספר סידורי",
+            }
+        servers = [server_details(handle, kind, server) for kind, server in matches]
+        if len(servers) > 1:
+            return {
+                "status": "success",
+                "data": servers,
+                "response": f"נמצאו {len(servers)} שרתים. יש לבחור שרת לפי מספר סידורי",
+            }
         return {
             "status": "success",
-            "data": data,
-            "response": f"מצאתי את השרת {server.name}",
+            "data": servers[0],
+            "response": f"מצאתי את השרת {servers[0]['name']}",
         }
+
+
+def server_details(handle, kind, server):
+    data = {
+        key: getattr(server, key)
+        for key in ("serial", "dn", "name", "usr_lbl", "local_id")
+    }
+    data.update(
+        ls_dn=server.assigned_to_dn,
+        id=server.server_id if kind == "ComputeBlade" else server.id,
+        version=get_firmware_version(handle, server.dn),
+        domain=get_domain_name(handle, server.assigned_to_dn),
+    )
+    return data
 
 
 def get_domain_name(handle, server_ls_dn):
@@ -84,14 +106,6 @@ def get_firmware_list():
             }
             for package in handle.query_classid(class_id="FirmwareComputeHostPack")
         ]
-
-
-class StopRequested(Exception):
-    """No further hardware changes should be submitted."""
-
-
-class RecoveryRequired(Exception):
-    """An operator must reconcile hardware state before another job can run."""
 
 
 class UCSFirmwareUpgrader:
@@ -147,23 +161,8 @@ class UCSFirmwareUpgrader:
             raise StopRequested()
 
     def validated_plan(self, job):
-        if not job["approved_by"] or not job["plan_fingerprint"]:
-            raise ReviewRequired("A fresh approved plan is required")
         plan = build_plan(self.handle, job)
-        if (
-            job["plan_expires_at"] <= time.time()
-            or fingerprint(
-                {
-                    "plan": plan,
-                    "job": job["instance_id"],
-                    "expires": job["plan_expires_at"],
-                }
-            )
-            != job["plan_fingerprint"]
-        ):
-            raise ReviewRequired(
-                "UCS inventory or approved compatibility path has changed"
-            )
+        validate_approval(job, plan)
         return plan
 
     def journal(self, job, phase, message):
@@ -431,5 +430,5 @@ class UCSFirmwareUpgrader:
         finally:
             try:
                 self.logout()
-            except Exception:
+            except Exception:  # noqa: BLE001 - logout must not mask a hardware outcome
                 logger.warning("UCS logout failed")

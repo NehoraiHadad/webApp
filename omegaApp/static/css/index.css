@@ -20,42 +20,4 @@
 @import './components/scroll-buttons.css';
 @import './components/spinner.css';
 @import './components/tutorial.css';
-@import './components/power-consumer.css';
-
-/* Features */
-@import './features/automation/automation-page.css';
-@import './features/automation/automation-circles.css';
-@import './features/automation/server-update.css';
-@import './features/search/search-results.css';
-@import './features/code/code-display.css';
-@import './features/panels/pull-panel.css';
-@import './features/panels/filter-form.css';
-@import './features/panels/edit-modal.css';
-@import './features/panels/action-buttons.css';
-@import './features/panels/status-controls.css';
-@import './features/panels/interface-controls.css';
-@import './features/panels/route-modal.css';
-@import './features/automation/text-check.css';
-@import './features/panels/ports-status.css';
-@import './duty-roster.css';
-
-/* Add to existing nav styles */
-nav .hidden-nav-item {
-    display: none;  /* Hidden by default */
-}
-
-/* Show when Ctrl key is pressed */
-nav .hidden-nav-item.show {
-    display: block;
-}
-
-/* Add subtle transition */
-nav .hidden-nav-item a {
-    opacity: 0.7;
-    transition: opacity 0.3s ease;
-}
-
-nav .hidden-nav-item a:hover {
-    opacity: 1;
-}
-
+@import './components/server-context.css';

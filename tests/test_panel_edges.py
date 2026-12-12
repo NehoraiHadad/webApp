@@ -140,9 +140,9 @@ def test_disconnected_and_token_tampering_leave_ports_intact(app, client):
         assert response.status_code == 409
     with app.app_context():
         assert not get_db().execute("SELECT 1 FROM panel_sync").fetchone()
-        assert set(
+        assert {
             r[0] for r in get_db().execute("SELECT how_many_ports_remain FROM panels")
-        ) == {"2"}
+        } == {"2"}
 
 
 def test_delivery_conflict_and_paused_queue(app, client, monkeypatch):
@@ -167,3 +167,148 @@ def test_delivery_conflict_and_paused_queue(app, client, monkeypatch):
             "remote_value_changed",
         )
         remote.assert_called_once_with("p")
+
+
+def test_panel_search_literal_identifiers_and_partial_locations(app, client):
+    panels(
+        app,
+        [("a%0", "rack-105", "C", "red", "3"), ("next", "rack-205", "D", "red", "2")],
+    )
+    with app.app_context(), get_db() as db:
+        db.execute("UPDATE panels SET room='north',name='test_2' WHERE dcim_id='a%0'")
+
+    def ids(text):
+        result = client.post("/panels/get_panels", json={"filterTextInput": text})
+        return [row["dcim_id"] for row in result.json["panelsData"]]
+
+    for text in ("a%0", "Ort", "-10", "_2"):
+        assert ids(text) == ["a%0"]
+    assert not ids("%")
+    assert not ids("nex")
+
+
+def test_pending_edits_merge_with_latest_inventory_and_reject_absent_assets(
+    app, client, monkeypatch
+):
+    from omegaApp.modules.dcim_client import DCIMClient
+    from omegaApp.panel_ports import deliver
+
+    app.config.update(DCIM_INVENTORY_SCOPE="site", DCIM_CONFIRMED_FULL_SCOPE=True)
+    inventory = {
+        key: {
+            "id": key,
+            "type": "patch-panel",
+            "name": key,
+            "location": "/X/row/A/U01/" + key,
+            "customProperties": {
+                "status": "true",
+                "interface": "RJ",
+                "destination": "C",
+                "how_many_ports_remain": "3",
+            },
+        }
+        for key in ("target", "unrelated")
+    }
+    monkeypatch.setattr(
+        DCIMClient,
+        "search_pages",
+        lambda self, kind: [(list(inventory.values()), len(inventory))],
+    )
+    monkeypatch.setattr(
+        DCIMClient, "get_asset_details", lambda self, key: inventory[key]
+    )
+    pull = "/panels/admin/pullallpanels"
+    path = "/panels/target/edit"
+    assert client.post(pull).json["reconciled"]
+    assert (
+        client.get("/panels/get_panel_statistics").json["summaryStats"]["activePanels"]
+        == 2
+    )
+    assert client.post(path, json={"name": "new name"}).json["pending"]
+    revision = client.get(path).json["revision"]
+    inventory["target"]["location"] = "/X/row/B/U01/target"
+    assert client.post(pull).json["reconciled"]
+    after = client.get(path).json
+    assert (after["name"], after["rack"]) == ("new name", "B")
+    assert (
+        client.post(path, json={"name": "stale", "revision": revision}).status_code
+        == 409
+    )
+    route = search(client, start="B").json[0]
+    del inventory["target"]
+    assert client.post(pull).json["reconciled"]
+    assert client.get(path).json["inventory_missing"] == 1
+    assert client.post(path, json={"name": "missing"}).status_code == 409
+    assert search(client, start="B").json == []
+    assert (
+        client.post(
+            "/panels/reservations",
+            json={
+                "requestId": str(uuid4()),
+                "steps": route,
+                "count": 1,
+            },
+        ).status_code
+        == 409
+    )
+    with app.app_context():
+        assert not deliver("target", retry_blocked=True)
+        assert get_db().execute("SELECT state,last_error FROM panel_sync").fetchone()[
+            :
+        ] == ("conflict", "asset_missing")
+
+
+def test_failed_readback_keeps_reservation_and_conflict_blocks_new_allocations(
+    app, client, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from omegaApp.panel_ports import deliver
+
+    panels(app, [("p", "A", "C", "red", "3")])
+    route = search(client).json[0]
+
+    def reserve():
+        return client.post(
+            "/panels/reservations",
+            json={"requestId": str(uuid4()), "steps": route, "count": 1},
+        )
+
+    assert reserve().status_code == 200
+    remote = Mock()
+    remote.return_value.headers = {}
+    props = {"destination": "C", "how_many_ports_remain": "3"}
+    remote.return_value.json.return_value = {"id": "p", "customProperties": props}
+    monkeypatch.setattr(app.extensions["dcim_transport"], "asset", remote)
+    with app.app_context():
+        assert not deliver("p")
+        assert (
+            get_db().execute("SELECT state FROM panel_sync").fetchone()[0] == "pending"
+        )
+        props["destination"] = "other"
+        assert not deliver("p")
+        assert (
+            get_db().execute("SELECT state FROM panel_sync").fetchone()[0] == "conflict"
+        )
+        assert sum(len(call.args) > 1 for call in remote.call_args_list) == 1
+    assert not search(client).json
+    assert reserve().status_code == 409
+    del props["destination"]
+    props["how_many_ports_remain"] = "C: 2"
+    remote.return_value.json.return_value["name"] = "A to C"
+    with app.app_context():
+        assert deliver("p", retry_blocked=True)
+    assert search(client).json
+    assert sum(len(call.args) > 1 for call in remote.call_args_list) == 1
+
+
+def test_room_labels_follow_app_config_and_confirmed_inventory(app, client):
+    app.config["ROOM_NAMES"] = "north:צפון,invalid,south:דרום"
+    with app.app_context(), get_db() as db:
+        db.executemany(
+            "INSERT INTO panels(dcim_id,room,inventory_missing) VALUES(?,?,?)",
+            [("a", "North", 0), ("b", "South", 1)],
+        )
+    assert client.get("/panels/api/rooms").json == [{"value": "North", "label": "צפון"}]
+    app.config["ROOM_NAMES"] = ""
+    assert client.get("/panels/api/rooms").json == [{"value": "North", "label": "North"}]

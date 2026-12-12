@@ -3,7 +3,6 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from enum import Enum
-from typing import List, Optional, Tuple
 
 
 class InterfaceType(Enum):
@@ -29,7 +28,7 @@ class Location:
         """Returns the rack identifier without U position"""
         return f"{self.rack}"
 
-    def get_spine_and_cabinet(self) -> Tuple[str, int]:
+    def get_spine_and_cabinet(self) -> tuple[str, int]:
         """Extracts the spine (XX) and cabinet number (YY) from the rack name."""
         rack_parts = self.rack.split("-")
         if len(rack_parts) == 2:
@@ -58,11 +57,11 @@ class Panel:
 class RouteConstraints:
     def __init__(
         self,
-        interface_type: Optional[InterfaceType] = None,
+        interface_type: InterfaceType | None = None,
         min_free_ports: int = 1,
-        classification: Optional[ClassificationType] = None,
-        max_hops: Optional[int] = None,
-        preferred_rooms: Optional[List[str]] = None,
+        classification: ClassificationType | None = None,
+        max_hops: int | None = None,
+        preferred_rooms: list[str] | None = None,
     ):
         self.interface_type = interface_type
         self.min_free_ports = min_free_ports
@@ -73,7 +72,7 @@ class RouteConstraints:
 
 def neighbor_racks(destination):
     adjacent = [(destination, 0)]
-    match = re.fullmatch(r"(.+?-C)(\d+)", destination, re.I)
+    match = re.fullmatch(r"(.+?-C)(\d+)", destination, re.IGNORECASE)
     if match:
         prefix, digits = match.groups()
         for distance in range(1, 5):

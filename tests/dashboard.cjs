@@ -19,6 +19,22 @@ async function run() {
             if (pathname === '/') {
                 return route.fulfill({contentType:'text/html', body:'<main></main>'});
             }
+            if (pathname === '/inventory') {
+                return route.fulfill({contentType:'text/html', body:'<main id="dashboard"></main><script src="/vendor/chart.umd.js"></script>'});
+            }
+            if (pathname === '/api/server-context') {
+                return route.fulfill({json:{open_issue_count:1, issues:[{id:3,description:'Power warning'}], upgrades:[]}});
+            }
+            if (pathname === '/api/servers/192.0.2.1') {
+                return route.fulfill({json:{data:{hostname:'East', serial:'TAG1', vendor:'Dell'}}});
+            }
+            if (pathname === '/api/servers' && route.request().headers().referer?.includes('/inventory')) {
+                const data = [
+                    {mgmt_ip:'192.0.2.1', hostname:'East', serial:'TAG1', vendor:'Dell', power:{avg:40}},
+                    {mgmt_ip:'192.0.2.2', hostname:'West', serial:'TAG11', vendor:'Cisco', power:{avg:130}}
+                ];
+                return route.fulfill({json:{snapshot:{version:'v2'}, total:data.length, data}});
+            }
             if (pathname === '/api/servers') {
                 const params = new URL(route.request().url()).searchParams;
                 pages.push(Object.fromEntries(params));
@@ -116,6 +132,29 @@ async function run() {
             return {status:result.results.test.status, progress};
         });
         assert.deepEqual(deferred,{status:'found_match',progress:[false,true]});
+        await page.goto('http://dashboard.test/inventory?serial=tag1');
+        await page.evaluate(async () => {
+            document.documentElement.dataset.capabilities = JSON.stringify(['automation.read', 'dcim.search']);
+            const {default: Dashboard} = await import('/js/features/dashboard/ServerDashboard.js');
+            new Dashboard('dashboard');
+        });
+        const card = page.locator('.server-card');
+        await card.waitFor();
+        assert.equal(await card.count(), 1);
+        assert.equal(await page.locator('#totalPower').textContent(), '40W');
+        assert.equal(await card.locator('a').getAttribute('href'), '/automations/?provider=dell&serial=TAG1');
+        await card.locator('button').click();
+        await page.locator('.server-context a[href="/issues/?issue=3"]').waitFor();
+        await page.keyboard.press('Escape');
+        await page.locator('#server-details-modal').waitFor({state:'hidden'});
+        await page.locator('#resetInventory').click();
+        assert.equal(await card.count(), 2);
+        await page.locator('#searchInput').fill('west cisco');
+        assert.equal(await card.locator('a').getAttribute('href'), '/automations/?provider=ucs&serial=TAG11');
+        await page.locator('#viewSelect').selectOption('table');
+        await page.locator('.btn-refresh-dcim').click();
+        await page.waitForFunction(() => document.querySelector('.dcim-match'));
+        assert.deepEqual(analyses.at(-1), ['192.0.2.2']);
         await page.goto('http://dashboard.test/power');
         await page.waitForFunction(() => window.powerChartsManager?.charts.has('fixture_1'));
         const chart = await page.evaluate(() => window.powerChartsManager.charts.get('fixture_1').data.datasets.map(s => s.data));

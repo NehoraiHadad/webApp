@@ -1,234 +1,82 @@
-#searchContainer {
-    display: block;
-    position: fixed;
-    z-index: 1000;
-    padding: 0;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 100%;
-    width: 100%;
-    opacity: 0;
-    visibility: hidden;
-    background-color: rgba(0, 0, 0, 0.6);
-    transition: opacity 0.3s ease, visibility 0.3s ease;
-    backdrop-filter: blur(8px);
-    direction: rtl;
-    pointer-events: none;
-}
+body:has(.shell-dialog[open]) { overflow: hidden; }
 
-#searchContainer.active {
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-}
-
-#searchChoices {
-    position: absolute;
-    top: 68px;
-    right: 50%;
-    transform: translateX(50%) translateY(-20px);
-    padding: var(--spacing-xl);
-    background-color: white;
+.shell-dialog {
+    margin: auto;
+    width: min(34rem, 94vw);
+    max-height: 90dvh;
+    padding: clamp(1rem, 3vw, 2rem);
+    border: 0;
     border-radius: var(--radius-lg);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
-    opacity: 0;
-    visibility: hidden;
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    min-width: 600px;
-    max-width: 90vw;
-    display: flex;
-    flex-direction: column;
-    pointer-events: none;
-}
-
-#searchChoices.active {
-    opacity: 1;
-    visibility: visible;
-    transform: translateX(50%) translateY(0);
-    pointer-events: auto;
-}
-
-/* Search Form Styles */
-#searchForm {
-    display: flex;
-    gap: var(--spacing-md);
-    align-items: stretch;
-}
-
-#searchForm select,
-#searchForm input {
-    padding: var(--spacing-md);
-    border: 2px solid #e1e1e1;
-    border-radius: var(--radius-md);
-    font-size: 1rem;
-    transition: all 0.2s ease;
     background: white;
-    height: 48px;
+    color: var(--text-color);
+    box-shadow: var(--shadow-lg);
 }
 
-#searchForm select {
-    width: 120px;
-    flex-shrink: 0;
-    cursor: pointer;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: left 12px center;
-    padding-left: 36px;
-    padding-right: 12px;
-    -webkit-appearance: none;
-    -moz-appearance: none;
-    appearance: none;
-}
+.shell-dialog::backdrop { background: rgb(4 23 34 / 58%); }
 
-#searchForm input {
-    flex: 1;
-    min-width: 300px;
-    padding-right: 16px;
-    padding-left: 16px;
-}
-
-#searchSubmitBtn {
-    padding: 0;
-    background: var(--primary-color);
-    color: white;
-    border: none;
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    transition: all 0.2s ease;
+.dialog-heading {
     display: flex;
     align-items: center;
-    justify-content: center;
-    width: 48px;
-    height: 48px;
-    flex-shrink: 0;
+    justify-content: space-between;
+    margin-bottom: 1rem;
 }
 
-#searchSubmitBtn:hover {
-    background: var(--primary-color-hover);
-    transform: translateY(-1px);
+.dialog-heading button {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    cursor: pointer;
+    color: var(--text-color);
+    background: var(--background-color);
+    border: none;
+    border-radius: var(--radius-md);
 }
 
-#searchSubmitBtn:active {
-    transform: translateY(0);
+.asset-search {
+    display: flex;
+    align-items: center;
+    background: white;
+    padding: 5px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    color: var(--text-color);
+    gap: .3rem;
 }
 
-#searchSubmitBtn svg {
-    width: 20px;
-    height: 20px;
-    transition: transform 0.2s ease;
+.asset-search select, .asset-search input, .asset-search button {
+    border: none;
+    border-radius: var(--radius-sm);
+    font-size: 1rem;
+    background: white;
+    color: inherit;
+    padding-inline: .7rem;
+    height: 44px;
+    margin: 0;
 }
 
-#searchSubmitBtn:hover svg {
-    transform: scale(1.1);
+.asset-search select { width: auto; cursor: pointer; background: var(--background-color); }
+.asset-search input { min-width: 0; flex: 1; }
+.asset-search input:placeholder-shown { direction: rtl; }
+.asset-search input::placeholder { color: #61737d; }
+
+.asset-search button {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    background: var(--primary-color);
+    color: white;
+    cursor: pointer;
+    font-weight: 600;
+    padding-inline: 1.25rem;
 }
 
-/* Mobile Responsive Styles */
-@media (max-width: 768px) {
-    #searchChoices {
-        min-width: unset;
-        width: 90vw;
-        padding: var(--spacing-md);
-        top: 20px;
-    }
+.asset-search button:hover { background: var(--primary-color-hover); }
+.asset-search :focus-visible { outline-offset: -2px; }
+.asset-search button:focus-visible { outline-color: white; }
 
-    #searchForm {
-        flex-direction: column;
-        gap: var(--spacing-sm);
-    }
-
-    #searchForm select {
-        width: 100%;
-    }
-
-    #searchForm input {
-        width: 100%;
-        min-width: unset;
-    }
-
-    #searchSubmitBtn {
-        width: 100%;
-        margin-top: var(--spacing-xs);
-    }
+@media (max-width: 520px) {
+    .asset-search select, .asset-search input { padding-inline: .25rem; }
+    .asset-search button { padding-inline: .75rem; }
+    .asset-search button span { display: none; }
 }
-
-/* Accessibility Improvements */
-#searchForm input:focus-visible,
-#searchForm select:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
-}
-
-/* Animation keyframes */
-@keyframes slideDown {
-    from {
-        transform: translateX(50%) translateY(-30px);
-        opacity: 0;
-    }
-    to {
-        transform: translateX(50%) translateY(0);
-        opacity: 1;
-    }
-}
-
-.sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-}
-
-#searchForm input.error {
-    border-color: var(--error-color);
-    animation: shake 0.5s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
-}
-
-@keyframes shake {
-    10%, 90% {
-        transform: translateX(-1px);
-    }
-    20%, 80% {
-        transform: translateX(2px);
-    }
-    30%, 50%, 70% {
-        transform: translateX(-2px);
-    }
-    40%, 60% {
-        transform: translateX(2px);
-    }
-}
-
-.spinner {
-    animation: rotate 1s linear infinite;
-}
-
-@keyframes rotate {
-    100% {
-        transform: rotate(360deg);
-    }
-}
-
-.spinner circle {
-    stroke-linecap: round;
-    animation: dash 1.5s ease-in-out infinite;
-}
-
-@keyframes dash {
-    0% {
-        stroke-dasharray: 1, 150;
-        stroke-dashoffset: 0;
-    }
-    50% {
-        stroke-dasharray: 90, 150;
-        stroke-dashoffset: -35;
-    }
-    100% {
-        stroke-dasharray: 90, 150;
-        stroke-dashoffset: -124;
-    }
-} 

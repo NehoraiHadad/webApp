@@ -2,8 +2,77 @@
 
 {% block content %}
 <div id="home-main">
-    <div id="image-container">
-        <img src="{{url_for('static', filename = '6.png')}}" alt="image1" />
+    <section class="asset-lookup" aria-labelledby="home-title">
+        <div class="home-search">
+            <h1 id="home-title">מרכז תפעול תשתיות</h1>
+            <p>חיפוש שרתים ומסדים במלאי <bdi>DCIM</bdi></p>
+            {{ asset_search('home-search') }}
+        </div>
+        <div class="rack-illustration" aria-hidden="true">
+            {% for rack in range(3) %}
+            <div class="rack-stack">
+                {% for unit in range(6) %}<span></span>{% endfor %}
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% if summary %}
+    {% set duty = summary.duty %}
+    <div class="shift-summary">
+        <a href="{{ url_for('duty_roster.index') }}" class="shift-assignment">
+            {{ icon('calendar') }}
+            <span>{{ 'בתורנות כעת' if duty.active else 'תורנות היום' }}</span>
+            <strong><bdi>{{ duty.name or 'אין שיבוץ' }}</bdi></strong>
+            <bdi dir="ltr">{{ duty.start }}–{{ duty.end }}</bdi>
+            {% if duty.conflict %}<strong class="needs-review">קיימת התנגשות עם אילוץ</strong>{% endif %}
+            {{ icon('arrow', 18) }}
+        </a>
+        {% if summary.issues or summary.jobs %}
+        <div class="pending-work">
+            {% if summary.issues %}
+            <section>
+                <a href="{{ url_for('issues.index') }}">תקלות לטיפול ({{ summary.issues[0].total }})</a>
+                {% for issue in summary.issues %}
+                <a class="work-item" href="{{ url_for('issues.index', issue=issue.id) }}">
+                    <bdi>#{{ issue.id }} · {{ issue.server_name }}</bdi>
+                    {% if issue.priority == 'high' %}<strong class="needs-review">עדיפות גבוהה</strong>{% endif %}
+                </a>
+                {% endfor %}
+            </section>
+            {% endif %}
+            {% if summary.jobs %}
+            {% set statuses = {'failed':'נכשל', 'recovery_required':'נדרש בירור', 'review_required':'נדרשת בדיקה',
+                               'running':'בביצוע', 'stopping':'בעצירה', 'queued':'בתור'} %}
+            {% set delivery = {'failed':'כשל בסנכרון', 'conflict':'סתירה ברשומה', 'pending':'ממתין לסנכרון', 'syncing':'בסנכרון'} %}
+            <section>
+                <a href="{{ url_for('automations.index', _anchor='upgrade-tracker') }}">שדרוגים במעקב שלי ({{ summary.jobs[0].total }})</a>
+                {% for job in summary.jobs %}
+                <div class="work-item">
+                    <bdi>{{ job.server_name }}</bdi>
+                    {% if job.sync_status in delivery %}
+                    <span>DCIM · {{ delivery[job.sync_status] }}</span>
+                    {% else %}
+                    <span>{{ statuses.get(job.status, job.status) }}</span>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </section>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+    {% else %}
+    <p role="status">נתוני התורנות והמשימות אינם זמינים כרגע.</p>
+    {% endif %}
+    <div class="tool-grid">
+        {% for endpoint, name, description, symbol in sections %}
+        <a class="tool-link" href="{{ url_for(endpoint) }}">
+            <span class="tool-icon">{{ icon(symbol, 26) }}</span>
+            <span class="tool-arrow">{{ icon('arrow') }}</span>
+            <h2>{{ name }}</h2>
+            <p>{{ description }}</p>
+        </a>
+        {% endfor %}
     </div>
 </div>
 {% endblock %}

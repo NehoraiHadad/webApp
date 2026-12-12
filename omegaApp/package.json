@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@fontsource-variable/heebo": "5.3.1",
     "chart.js": "^4.4.6",
     "three": "^0.173.0"
   },

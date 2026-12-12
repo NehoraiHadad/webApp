@@ -1,32 +1,16 @@
-.chat-button {
-    position: fixed;
-    bottom: 0;
-    right: 0;
-    width: 150px;
-    height: 150px;
-    background: none;
-    border: none;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 1000;
-    transition: transform 0.2s;
+.app-header .chat-button {
+    position: relative;
     overflow: hidden;
-    padding: 0;
-}
-
-.chat-button:hover {
-    transform: scale(1.1);
+    color: #b2f6ed;
+    background: #20515a;
+    font-size: .94rem;
+    font-weight: 600;
+    width: 50px;
+    height: 42px;
 }
 
 .chat-button canvas {
     position: absolute;
-    bottom: -10px;
+    max-width: 72px;
+    max-height: 72px;
 }
-
-.chat-button svg {
-    width: 24px;
-    height: 24px;
-    stroke: currentColor;
-} 

@@ -65,6 +65,12 @@ def deployment_options():
         "UCS_CA_BUNDLE": os.getenv("UCS_CA_BUNDLE"),
         "UCS_CONNECT_TIMEOUT": env_int("UCS_CONNECT_TIMEOUT", 4, 1, 60),
         "UCS_READ_TIMEOUT": env_int("UCS_READ_TIMEOUT", 25, 1, 120),
+        "FIRMWARE_TIMEOUT": env_int("FIRMWARE_TIMEOUT", 3600, 1, 86400),
+        "DCIM_FIRMWARE_PROPERTY": os.getenv("DCIM_FIRMWARE_PROPERTY", ""),
+        "DCIM_DELL_FIRMWARE_PROPERTIES": env_json("DCIM_DELL_FIRMWARE_PROPERTIES", {}),
+        "DELL_WRITE_ENABLED": env_bool("DELL_WRITE_ENABLED", False),
+        "DELL_FIRMWARE_PACKAGES": env_json("DELL_FIRMWARE_PACKAGES", []),
+        "DELL_PLAN_TTL_SECONDS": env_int("DELL_PLAN_TTL_SECONDS", 900, 1, 86400),
         "DELL_IDRAC_TARGETS": os.getenv("DELL_IDRAC_TARGETS", "{}"),
         "DELL_IDRAC_USER": os.getenv("DELL_IDRAC_USER"),
         "DELL_IDRAC_PASSWORD": os.getenv("DELL_IDRAC_PASSWORD"),
@@ -99,6 +105,18 @@ def deployment_options():
 
 
 def validate_platform_config(config):
+    properties = config["DCIM_DELL_FIRMWARE_PROPERTIES"]
+    if (
+        not isinstance(properties, dict)
+        or not valid_list(list(properties))
+        or not valid_list(list(properties.values()))
+    ):
+        raise ValueError(
+            "DCIM_DELL_FIRMWARE_PROPERTIES must map components to property names"
+        )
+    names = [name.strip().casefold() for name in properties.values()]
+    if len(names) != len(set(names)):
+        raise ValueError("Each Dell component requires a distinct DCIM property")
     accounts = config["ACCOUNTS"]
     if not isinstance(accounts, dict) or any(
         not isinstance(username, str)

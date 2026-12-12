@@ -112,8 +112,9 @@ def test_explicit_capabilities_and_error_correlation(app, client):
 
 
 def test_write_enablement_is_per_integration(app):
-    from omegaApp.security import integration_write_allowed, require_integration_write
     from werkzeug.exceptions import ServiceUnavailable
+
+    from omegaApp.security import integration_write_allowed, require_integration_write
 
     app.testing = False
     app.config["JIRA_WRITE_ENABLED"] = True

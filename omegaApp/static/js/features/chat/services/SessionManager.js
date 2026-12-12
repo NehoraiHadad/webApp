@@ -87,18 +87,26 @@ class SessionManager {
             const savedState = sessionStorage.getItem(this.key(`chat_state_${sessionId}`));
             if (savedState) {
                 const state = JSON.parse(savedState);
-                this.messageHistory = state.messageHistory || [];
+                this.messageHistory = state.messageHistory.filter(message => typeof message?.content === 'string');
             } else {
                 this.messageHistory = [];
             }
-        } catch (error) {
-            console.error('Error loading chat state:', error);
+        } catch {
             this.messageHistory = [];
         }
     }
 
+    recentSessions() {
+        try {
+            const entries = JSON.parse(sessionStorage.getItem(this.key('recent_chat_sessions')) || '[]');
+            return entries.filter(item => typeof item?.id === 'string' && typeof item.lastMessage === 'string');
+        } catch {
+            return [];
+        }
+    }
+
     updateRecentSessions() {
-        const recentSessions = JSON.parse(sessionStorage.getItem(this.key('recent_chat_sessions')) || '[]');
+        const recentSessions = this.recentSessions();
         const sessionInfo = {
             id: this.currentSessionId,
             lastUpdate: Date.now(),

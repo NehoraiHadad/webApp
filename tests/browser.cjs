@@ -7,6 +7,49 @@ const { createInterface } = require('node:readline');
 const root = path.resolve(__dirname, '..');
 const { chromium } = require(require.resolve('playwright', { paths: [path.join(root, 'omegaApp')] }));
 
+async function checkShell(page, origin) {
+    await page.setViewportSize({width: 360, height: 740});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+    const menu = page.locator('#menu-toggle');
+    await menu.click();
+    await page.locator('#main-nav a[aria-current="page"]').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+    assert.ok(await menu.evaluate(button => button === document.activeElement));
+
+    const opener = page.locator('#openSearchBtn');
+    await opener.click();
+    const query = page.locator('#searchForm input');
+    assert.ok(await query.evaluate(input => input === document.activeElement));
+    await query.fill('   ');
+    await query.press('Enter');
+    assert.equal(await query.evaluate(input => input.validity.valid), false);
+    await page.keyboard.press('Escape');
+    assert.ok(await opener.evaluate(button => button === document.activeElement));
+
+    await page.keyboard.press('Control+k');
+    await query.waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#open-guide').click();
+    await page.locator('#app-guide[open]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#home-search select').selectOption('rack');
+    const search = page.locator('#home-search input');
+    await search.fill('  RACK2023001  ');
+    await search.press('Enter');
+    await page.getByText('Rack A01', {exact: true}).waitFor();
+    await page.goto(origin + '/', {waitUntil:'networkidle'});
+    await page.getByRole('button',{name:'פתיחת צ׳אט'}).click();
+    await page.locator('.history-button').click();
+    await page.locator('.history-menu').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+    await page.keyboard.press('Escape');
+    await page.locator('.history-menu').waitFor({state:'hidden'});
+    await page.keyboard.press('Escape');
+    await page.locator('.chat-window').waitFor({state:'hidden'});
+    await page.setViewportSize({width:1280, height:720});
+}
+
 async function run() {
     const password = randomUUID();
     const env = {...process.env, PYTHONPATH:root, BROWSER_PASSWORD:password};
@@ -26,7 +69,6 @@ async function run() {
         browser = await chromium.launch({executablePath:process.env.CHROMIUM_BIN});
         const context = await browser.newContext({httpCredentials:{username:'tester',password}, reducedMotion:'reduce'});
         await context.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort());
-        await context.addInitScript(() => localStorage.setItem('tutorialShown','true'));
         const errors = [];
         for (const route of ['/','/panels/','/automations/','/duty-roster/','/dashboard','/issues/','/logs']) {
             const page = await context.newPage();
@@ -45,6 +87,7 @@ async function run() {
             assert.equal(await page.evaluate(() => typeof Chart),
                 ['/panels/', '/dashboard', '/logs'].includes(route) ? 'function' : 'undefined');
             if (route==='/') {
+                await checkShell(page, origin);
                 await page.getByRole('button',{name:'פתיחת צ׳אט'}).click();
                 await page.locator('.chat-input').fill('שלום');
                 await page.locator('.send-button').click();

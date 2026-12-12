@@ -1,12 +1,14 @@
-"""Bounded, read-only HTTPS transport for Redfish resources."""
+"""Bounded HTTPS reads and a single, non-retried Redfish SimpleUpdate action."""
 
 import json
+import re
 import time
 from urllib.parse import unquote, urlsplit
 
 import requests
 
 ROOT = "/redfish/v1/"
+SIMPLE_UPDATE = ROOT + "UpdateService/Actions/UpdateService.SimpleUpdate"
 
 
 class RedfishError(Exception):
@@ -16,7 +18,9 @@ class RedfishError(Exception):
 
 
 def https_url(value):
-    if not isinstance(value, str) or any(char.isspace() for char in value):
+    if not isinstance(value, str) or any(
+        char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value
+    ):
         raise ValueError("Expected an HTTPS URL")
     url = urlsplit(value)
     if (
@@ -84,14 +88,40 @@ class RedfishClient:
         return self.origin + url.path + ("?" + url.query if url.query else "")
 
     def get(self, resource):
+        return self._request(resource)
+
+    def simple_update(self, image_uri):
+        # Dell returns a monitor or job link. Read the persistent Task resource
+        # by ID instead of treating a monitor's final HTTP status as success.
+        location = self._request(
+            SIMPLE_UPDATE,
+            payload={
+                "ImageURI": image_uri,
+                "TransferProtocol": "HTTPS",
+                "@Redfish.OperationApplyTime": "OnReset",
+            },
+        )
+        path = urlsplit(self.resource_url(location)).path
+        match = re.fullmatch(
+            r"/redfish/v1/(?:TaskService/(?:Tasks|TaskMonitors)|JobService/Jobs|"
+            r"Managers/iDRAC\.Embedded\.1/Jobs)/([A-Za-z0-9_-]{1,128})",
+            path,
+        )
+        if not match:
+            raise RedfishError("invalid_task")
+        return ROOT + "TaskService/Tasks/" + match[1]
+
+    def _request(self, resource, payload=None):
         url = self.resource_url(resource)
         remaining = self.deadline - time.monotonic()
         if self.remaining_requests <= 0 or remaining <= 0:
             raise RedfishError("read_limit")
         self.remaining_requests -= 1
         try:
-            with self.session.get(
+            with self.session.request(
+                "GET" if payload is None else "POST",
                 url,
+                json=payload,
                 verify=self.ca,
                 headers={"Accept": "application/json"},
                 timeout=(min(3, remaining), min(6, remaining)),
@@ -107,6 +137,10 @@ class RedfishClient:
                             429: "rate_limited",
                         }.get(response.status_code, "upstream")
                     )
+                if payload is not None:
+                    if response.status_code != 202:
+                        raise RedfishError("invalid_task")
+                    return response.headers.get("Location")
                 data = bytearray()
                 for chunk in response.iter_content(chunk_size=8192):
                     data.extend(chunk)

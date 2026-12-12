@@ -17,80 +17,67 @@ export default class ServerDashboard {
 
     async init() {
         this.createLayout();
+        this.setupDCIMHandlers();
         await this.loadServers();
         this.setupRefreshInterval();
-        this.setupDCIMHandlers();
-        this.viewSelect.value = 'analytics'; // Set default view
-        this.switchView();
     }
 
     createLayout() {
-        this.container.classList.add('dashboard-container');
         this.container.innerHTML = `
             <div class="dashboard-header">
-                <h2>דשבורד שרתים</h2>
-                <div class="header-controls">
-                    <div class="search-section">
-                        <div class="search-wrapper">
-                            <input type="text" id="searchInput" placeholder="חיפוש לפי שם, IP או מספר סידורי..." class="search-input">
-                            <svg class="search-icon" width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                <path d="M6.41667 11.0833C8.994 11.0833 11.0833 8.994 11.0833 6.41667C11.0833 3.83934 8.994 1.75 6.41667 1.75C3.83934 1.75 1.75 3.83934 1.75 6.41667C1.75 8.994 3.83934 11.0833 6.41667 11.0833Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                                <path d="M12.25 12.25L9.71251 9.71251" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                            </svg>
-                            <button class="search-clear" id="searchClear" type="button" aria-label="נקה חיפוש">
-                                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                    <path d="M11 1L1 11M1 1L11 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
-                    <div class="filters-section">
-                        <select id="filterSelect" class="filter-select">
-                            <option value="">כל האתרים</option>
-                        </select>
-                        <select id="viewSelect" class="view-select">
-                            <option value="analytics">אנליטיקה</option>
-                            <option value="cards">כרטיסים</option>
-                            <option value="table">טבלה</option>
-                            <option value="rack">מפת ארון</option>
-                        </select>
-                    </div>
-                </div>
+                <h1>מלאי שרתים</h1>
                 <div class="dashboard-stats">
-                    <div class="stat-item">
-                        <span class="stat-label">שרתים פעילים</span>
-                        <span class="stat-value" id="activeServers">—</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-label">צריכת חשמל כוללת</span>
-                        <span class="stat-value" id="totalPower">—</span>
-                    </div>
+                    <span>מוצגים <strong id="serverCount" dir="ltr" role="status">—</strong></span>
+                    <span>צורכים חשמל <strong id="activeServers">—</strong></span>
+                    <span>צריכה כוללת <strong id="totalPower" dir="ltr">—</strong></span>
                 </div>
+                <button type="button" id="refreshInventory">רענון מלאי</button>
             </div>
-
-            <p id="inventoryStatus" role="status"></p>
+            <div class="inventory-controls">
+                <input type="search" id="searchInput" aria-label="חיפוש שרתים" placeholder="חיפוש לפי שם, IP, מספר סידורי, דגם או מיקום">
+                <select id="filterSelect" aria-label="אתר">
+                    <option value="">כל האתרים</option>
+                </select>
+                <select id="vendorSelect" aria-label="יצרן">
+                    <option value="">כל היצרנים</option>
+                </select>
+                <select id="viewSelect" aria-label="תצוגת מלאי">
+                    <option value="cards">כרטיסים</option>
+                    <option value="table">טבלה והשוואה ל־DCIM</option>
+                    <option value="analytics">אנליטיקה</option>
+                    <option value="rack">מפת ארון</option>
+                </select>
+                <button type="button" id="resetInventory">איפוס</button>
+            </div>
+            <p id="inventoryStatus"></p>
             <p id="inventoryBatchProgress" role="status"></p>
+            <p id="inventoryError" role="alert"></p>
             <div class="dashboard-content">
+                <p id="inventoryEmpty" hidden></p>
                 <div id="serversGrid" class="servers-grid"></div>
-                <div id="serverDetails" class="server-details hidden"></div>
                 <div id="analyticsView" class="analytics-view hidden"></div>
                 <div id="tableView" class="table-view hidden"></div>
                 <div id="rackView" class="rack-view hidden"></div>
             </div>
         `;
 
-        // Initialize components
         this.searchInput = document.getElementById('searchInput');
-        this.searchClear = document.getElementById('searchClear');
+        const params = new URLSearchParams(location.search);
+        this.serialFilter = params.get('serial')?.trim().toLowerCase();
+        this.rackFilter = params.get('rack')?.trim().toLowerCase();
+        this.searchInput.value = params.get('serial') || params.get('rack') || '';
+        this.vendorSelect = document.getElementById('vendorSelect');
+        this.refresh = document.getElementById('refreshInventory');
+        this.reset = document.getElementById('resetInventory');
         this.filterSelect = document.getElementById('filterSelect');
         this.viewSelect = document.getElementById('viewSelect');
         this.serversGrid = document.getElementById('serversGrid');
-        this.serverDetails = new ServerDetails(document.getElementById('serverDetails'));
+        this.serverDetails = new ServerDetails();
         this.analyticsView = new AnalyticsView(document.getElementById('analyticsView'), this.servers);
         this.tableView = new TableView(document.getElementById('tableView'));
         this.rackView = new RackView(document.getElementById('rackView'));
 
-        // Set up server selection callback for rack view
+        this.tableView.onServerSelect = (server) => this.showServerDetails(server);
         this.rackView.onServerSelect = (server) => this.showServerDetails(server);
 
         this.setupEventListeners();
@@ -98,96 +85,70 @@ export default class ServerDashboard {
 
     setupEventListeners() {
         this.searchInput.addEventListener('input', () => {
-            this.filterServers();
-            this.updateSearchClearVisibility();
+            this.clearLinkedFilter();
+            this.switchView();
         });
-
-        this.searchClear.addEventListener('click', () => {
+        for (const control of [this.filterSelect, this.vendorSelect, this.viewSelect]) {
+            control.addEventListener('change', () => this.switchView());
+        }
+        this.refresh.addEventListener('click', () => this.loadServers());
+        this.reset.addEventListener('click', () => {
+            this.clearLinkedFilter();
             this.searchInput.value = '';
-            this.filterServers();
-            this.updateSearchClearVisibility();
+            this.filterSelect.value = '';
+            this.vendorSelect.value = '';
+            this.switchView();
             this.searchInput.focus();
         });
+    }
 
-        this.filterSelect.addEventListener('change', () => this.filterServers());
-        this.viewSelect.addEventListener('change', () => this.switchView());
+    clearLinkedFilter() {
+        if (!this.serialFilter && !this.rackFilter) return;
+        this.serialFilter = '';
+        this.rackFilter = '';
+        const url = new URL(location.href);
+        url.searchParams.delete('serial');
+        url.searchParams.delete('rack');
+        history.replaceState(history.state, '', url);
     }
 
     async loadServers() {
+        if (this.refresh.disabled || this.tableView.isLoading) return;
+        this.refresh.disabled = true;
+        this.refresh.textContent = 'טוען מלאי…';
+        const errorMessage = document.getElementById('inventoryError');
         try {
-            if (!document.getElementById('loading-indicator')) {
-                this.showLoading();
-            }
-            
-            const {rows: servers, snapshot} = await ServerDashboardService.getAllServers();
+            const { rows, snapshot } = await ServerDashboardService.getAllServers();
+            if (this.tableView.isLoading) return;
             this.snapshot = snapshot;
             this.analyticsData = null;
-            
-            if (Array.isArray(servers)) {
-                this.servers = servers;
-                this.updateLocationsFilter();
-                this.filterServers();
-                this.updateDashboardStats();
-            } else {
-                throw new Error('תבנית נתונים לא תקינה');
-            }
+            this.tableView.selectedServers.clear();
+            this.servers = rows;
+            errorMessage.textContent = '';
+            this.updateOptions(this.filterSelect, rows.map(s => s.location?.data_center));
+            this.updateOptions(this.vendorSelect, rows.map(s => s.vendor));
+            this.switchView();
         } catch (error) {
+            errorMessage.textContent = this.servers.length ?
+                'הרענון נכשל. הנתונים מהטעינה הקודמת עדיין מוצגים.' : 'טעינת המלאי נכשלה. נסו לרענן שוב.';
             ErrorHandler.handleAPIError(error);
         } finally {
-            this.hideLoading();
+            this.refresh.disabled = false;
+            this.refresh.textContent = 'רענון מלאי';
         }
     }
 
-    updateLocationsFilter() {
-        const locations = new Set();
-        this.servers.forEach(server => {
-            if (server.location?.data_center) {
-                locations.add(server.location.data_center);
-            }
-        });
-
-        const previous = this.filterSelect.value;
-        this.filterSelect.replaceChildren(new Option('כל האתרים', ''));
-        for (const location of [...locations].sort()) {
-            this.filterSelect.add(new Option(location, location));
-        }
-        if (locations.has(previous)) this.filterSelect.value = previous;
+    updateOptions(select, values) {
+        const previous = select.value;
+        const options = new Set(values.filter(Boolean));
+        select.replaceChildren(select.options[0]);
+        for (const value of [...options].sort()) select.add(new Option(value, value));
+        if (options.has(previous)) select.value = previous;
     }
 
-    filterServers() {
-        const filtered = this.getFilteredServers();
-
-        // Update all views with filtered data
-        if (this.viewSelect.value === 'cards') this.renderServersGrid(filtered);
-
-        // If table view is active, update it
-        if (this.viewSelect.value === 'table') {
-            this.tableView.show(filtered);
-        }
-
-        // If analytics view is active, update it
-        if (this.viewSelect.value === 'analytics') {
-            this.renderAnalytics();
-        }
-
-        // If rack view is active, update it
-        if (this.viewSelect.value === 'rack') {
-            this.rackView.show(filtered);
-        }
-    }
-
-    renderServersGrid(servers = this.servers) {
-        if (!servers || servers.length === 0) {
-            this.serversGrid.innerHTML = this.createEmptyState();
-            this.serverDetails.hide();
-            return;
-        }
-
-        this.serversGrid.innerHTML = '';
-        servers.forEach(server => {
-            const card = new ServerCard(server, (server) => this.showServerDetails(server));
-            this.serversGrid.appendChild(card.render());
-        });
+    renderServersGrid(servers) {
+        const cards = servers.map(server => new ServerCard(server, item => this.showServerDetails(item)).render());
+        this.serversGrid.replaceChildren(...cards);
     }
 
     async renderAnalytics() {
@@ -222,14 +183,21 @@ export default class ServerDashboard {
         const view = this.viewSelect.value;
         const filteredServers = this.getFilteredServers();
 
-        // Hide all views
+        this.updateDashboardStats(filteredServers);
+        this.reset.disabled = !(this.searchInput.value || this.filterSelect.value || this.vendorSelect.value);
+        const empty = document.getElementById('inventoryEmpty');
+        empty.hidden = filteredServers.length > 0;
+        empty.textContent = this.servers.length ? 'לא נמצאו שרתים שמתאימים לסינון.' : 'אין שרתים במלאי.';
+        this.selectedServer = null;
         this.serversGrid.classList.add('hidden');
-        this.serverDetails.hide();
         this.analyticsView.container.classList.add('hidden');
         this.tableView.hide();
         this.rackView.hide();
 
-        // Show selected view with filtered data
+        if (!filteredServers.length) {
+            this.tableView.selectedServers.clear();
+            return;
+        }
         switch (view) {
             case 'cards':
                 this.serversGrid.classList.remove('hidden');
@@ -249,42 +217,19 @@ export default class ServerDashboard {
     }
 
     getFilteredServers() {
-        const searchTerm = this.searchInput.value.toLowerCase();
-        const locationFilter = this.filterSelect.value;
-
+        const terms = this.searchInput.value.trim().toLowerCase().split(/\s+/);
+        const site = this.filterSelect.value;
+        const vendor = this.vendorSelect.value;
         return this.servers.filter(server => {
-            const matchesSearch = [server.hostname, server.mgmt_ip, server.serial]
-                .some(value => String(value ?? '').toLowerCase().includes(searchTerm));
-
-            const matchesLocation = !locationFilter ||
-                server.location?.data_center === locationFilter;
-
-            return matchesSearch && matchesLocation;
+            if (site && server.location?.data_center !== site) return false;
+            if (vendor && server.vendor !== vendor) return false;
+            if (this.serialFilter) return server.serial?.trim().toLowerCase() === this.serialFilter;
+            if (this.rackFilter) return server.location?.rack?.trim().toLowerCase() === this.rackFilter;
+            if (!terms[0]) return true;
+            const fields = [server.hostname, server.mgmt_ip, server.serial, server.vendor, server.model,
+                ...Object.values(server.location || {})].join(' ').toLowerCase();
+            return terms.every(term => fields.includes(term));
         });
-    }
-
-    createEmptyState() {
-        return `
-            <div class="empty-state">
-                <div class="empty-state-icon">
-                    <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1">
-                        <path d="M21 9V19C21 20.1046 20.1046 21 19 21H5C3.89543 21 3 20.1046 3 19V9M21 9L12 3L3 9M21 9H3" />
-                        <path d="M9 21V15C9 13.8954 9.89543 13 11 13H13C14.1046 13 15 13.8954 15 15V21" />
-                    </svg>
-                </div>
-                <h3>אין נתוני שרתים</h3>
-                <p>לא נמצאו קבצי JSON בתיקיית הנתונים</p>
-                <p class="empty-state-path">נתיב: instance/servers/</p>
-                <div class="empty-state-help">
-                    <p>כדי להתחיל:</p>
-                    <ol>
-                        <li>וודא שהתיקייה קיימת</li>
-                        <li>הוסף קבצי JSON בפורמט הנדרש</li>
-                        <li>המערכת תזהה אותם אוטומטית</li>
-                    </ol>
-                </div>
-            </div>
-        `;
     }
 
     setupRefreshInterval() {
@@ -313,6 +258,7 @@ export default class ServerDashboard {
                     if (!updates.analyze_all && !selected.has(ip)) continue;
                     const row = result.results[ip];
                     if (['queued','processing','in_progress','pending'].includes(row?.status)) {
+                        server.dcim_status = 'pending';
                         server.dcim_error = 'ממתין לעיבוד · ' + row.batch_id;
                         pending++;
                         continue;
@@ -322,7 +268,10 @@ export default class ServerDashboard {
                     if (analyze) {
                         server.dcim_status = row?.status || 'error';
                         server.dcim_differences = row?.differences || [];
-                    } else if (row?.status === 'success') {
+                    } else if (!row || row.status === 'unknown') {
+                        server.dcim_status = 'unknown';
+                        server.dcim_differences = [];
+                    } else if (row.status === 'success') {
                         const written = new Set(row.updated_fields || []);
                         server.dcim_differences = (server.dcim_differences || []).filter(diff => !written.has(diff.field));
                         server.dcim_status = server.dcim_differences.length ? 'found_with_differences' : 'found_match';
@@ -345,56 +294,21 @@ export default class ServerDashboard {
         });
     }
 
-    showError(message) {
-        showNotification('error', message);
-    }
-
-    showSuccess(message) {
-        showNotification('success', message);
-    }
-
-    updateDashboardStats() {
-        const power = this.servers.map(server => server.power?.avg).filter(Number.isFinite);
-        const temperatureCount = this.servers.filter(server => Number.isFinite(server.temperature?.avg)).length;
+    updateDashboardStats(rows) {
+        document.getElementById('serverCount').textContent = rows.length + ' / ' + this.servers.length;
+        const power = rows.map(server => server.power?.avg).filter(Number.isFinite);
+        const temperatureCount = rows.filter(server => Number.isFinite(server.temperature?.avg)).length;
         document.getElementById('activeServers').textContent = power.length ? power.filter(value => value > 0).length : '—';
         document.getElementById('totalPower').textContent = power.length ?
             Math.round(power.reduce((sum, value) => sum + value, 0)) + 'W' : 'אין מדידה';
         const status = this.snapshot;
-        const notes = [`כיסוי מדידות: חשמל ${power.length}/${this.servers.length}, טמפרטורה ${temperatureCount}/${this.servers.length}`];
+        const notes = [`כיסוי מדידות: חשמל ${power.length}/${rows.length}, טמפרטורה ${temperatureCount}/${rows.length}`];
         if (status?.oldest_source_at) notes.push('קובץ המקור הוותיק ביותר: ' + new Date(status.oldest_source_at).toLocaleString('he-IL'));
         if (status?.loaded_at) notes.push('נטען ' + new Date(status.loaded_at).toLocaleString('he-IL'));
         if (status?.status === 'stale') notes.push('שגיאה בטעינה, מוצגת התמונה התקינה האחרונה');
         if (status?.status === 'unavailable') notes.push('המלאי אינו זמין');
         if (Object.keys(status?.duplicates || {}).length) notes.push('מזהים כפולים: ' + Object.keys(status.duplicates).join(', '));
-        if (status?.diagnostics?.length || status?.field_warnings) notes.push('שגיאות בקלט: ' + (status.diagnostics.length + status.field_warnings));
+        if (status?.diagnostics?.length || status?.field_warnings) notes.push('שגיאות בקלט: ' + ((status.diagnostics?.length || 0) + (status.field_warnings || 0)));
         document.getElementById('inventoryStatus').textContent = notes.join(' · ');
-    }
-
-    updateSearchClearVisibility() {
-        if (this.searchInput.value) {
-            this.searchClear.style.display = 'flex';
-        } else {
-            this.searchClear.style.display = 'none';
-        }
-    }
-
-    showLoading() {
-        const existingLoader = document.getElementById('loading-indicator');
-        if (existingLoader) {
-            return;
-        }
-
-        const loadingEl = document.createElement('div');
-        loadingEl.id = 'loading-indicator';
-        loadingEl.className = 'spinner-container visible';
-        loadingEl.innerHTML = '<div class="spinner"></div>';
-        document.body.appendChild(loadingEl); 
-    }
-
-    hideLoading() {
-        const loadingEl = document.getElementById('loading-indicator');
-        if (loadingEl) {
-            loadingEl.remove();
-        }
     }
 }

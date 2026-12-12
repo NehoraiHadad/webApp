@@ -532,3 +532,125 @@ def test_explicit_ack_bound_to_wait_event(app, client, ucs, monkeypatch):
     assert observed["status"] == "completed", observed["message"]
     assert acknowledgements and ucs.mutations.count("reboot") == 1
     assert observed["maintenance_ack_by"] == "alice"
+
+
+@pytest.mark.parametrize("change", ["revoked", "changed_snapshot", "no_verification"])
+def test_dispatch_requires_current_authority_and_verified_plan(
+    app, client, ucs, monkeypatch, change
+):
+    job = draft(client)
+    assert start(client, job).status_code == 202
+    if change == "revoked":
+        app.config["ACCOUNTS"]["alice"]["role"] = "reader"
+    elif change == "changed_snapshot":
+        with app.app_context(), get_db() as db:
+            db.execute("UPDATE automations SET plan_json='{}'")
+    else:
+
+        async def incomplete_update(self, row):
+            yield {"progress": 100}
+
+        monkeypatch.setattr(
+            firmware.UCSFirmwareUpgrader, "upgrade_firmware", incomplete_update
+        )
+    result = app.test_cli_runner().invoke(args=["automation-worker", "--once"])
+    assert result.exit_code == 0, result.exception
+    row = client.get("/api/automations/list").json[job["instance_id"]]
+    assert row["status"] == (
+        "recovery_required" if change == "no_verification" else "review_required"
+    )
+    assert row["dcim_sync"] is None
+    assert not ucs.mutations
+
+
+def test_provider_selection_and_dell_write_gate(app, client, monkeypatch):
+    from omegaApp.modules import dell_update
+    from omegaApp.modules.dell_inventory import DellInventory
+
+    app.extensions["dell_inventory"] = DellInventory(
+        {
+            "DELL_IDRAC_TARGETS": {
+                "Rack-A": {"url": "https://lab.invalid", "service_tag": "TAG1"}
+            },
+            "DELL_IDRAC_USER": "reader",
+            "DELL_IDRAC_PASSWORD": "fixture",
+        }
+    )
+    app.config.update(UCS_WRITE_ENABLED=True, DELL_WRITE_ENABLED=False)
+    catalog = [{"name": "Bios-A"}]
+    monkeypatch.setattr(dell_update, "list_packages", lambda: catalog)
+    monkeypatch.setattr(dell_update, "build_plan", lambda row: {"serial": "TAG1"})
+    api = "/api/automations"
+    packages = f"{api}/pull-fw-list-package"
+    assert client.get(packages + "?provider=dell").json["data"] == catalog
+    assert client.get(packages + "?provider=other").status_code == 400
+    params = {
+        "provider": "dell",
+        "server_name": "unverified label",
+        "serial_number": " tag1 ",
+        "firmware_version": "Bios-A",
+    }
+    body = {"automation_type": "server_upgrade", "params": params}
+    job = client.post(f"{api}/prepare-automation", json=body).json["data"]
+    assert job["automation_type"] == "dell_upgrade"
+    assert job["server_name"] == "Rack-A" and job["serial_number"] == "TAG1"
+    planned = preview(client, job).json
+    assert planned["provider"] == "dell" and planned["plan_fingerprint"]
+    assert not planned["write_enabled"] and "start" not in planned["allowed_actions"]
+    approval = {
+        "instance_id": job["instance_id"],
+        "automation_type": "dell_upgrade",
+        "fingerprint": planned["plan_fingerprint"],
+    }
+    start_url = f"{api}/start-automation"
+    assert client.post(start_url, json=approval).status_code == 503
+    app.config.update(UCS_WRITE_ENABLED=False, DELL_WRITE_ENABLED=True)
+    wrong = {**approval, "automation_type": "server_upgrade"}
+    assert client.post(start_url, json=wrong).status_code == 409
+    assert client.post(start_url, json=approval).status_code == 202
+
+
+def test_search_returns_all_matching_ucs_servers(app, client, ucs, monkeypatch):
+    app.config["USE_FIXTURES"] = False
+    shared = {
+        "name": "Room",
+        "usr_lbl": "lab",
+        "local_id": "1",
+        "assigned_to_dn": "profile",
+    }
+    rack = SimpleNamespace(**shared, dn="rack", serial="S1", id="rack-1")
+    blade = SimpleNamespace(**shared, dn="blade", serial="S2", server_id="blade-2")
+    inventory = {"ComputeRackUnit": [rack], "ComputeBlade": [blade]}
+    monkeypatch.setattr(ucs, "query_classid", lambda kind, **kw: inventory[kind])
+    result = client.post(
+        "/api/automations/search_server",
+        json={"search_type": "location", "search_term": "Room"},
+    )
+    assert result.status_code == 200
+    assert [item["serial"] for item in result.json["data"]] == ["S1", "S2"]
+
+
+def test_chat_rejects_unconfigured_dell_draft_without_falling_back_to_ucs(
+    app, client, monkeypatch
+):
+    import json
+    from unittest.mock import AsyncMock
+
+    plan = {
+        "endpoint": "/api/automations/prepare-automation",
+        "parameters": {
+            "automation_type": "server_upgrade",
+            "params": {
+                "provider": "dell",
+                "serial_number": "ABC",
+                "server_name": "Lab",
+                "data": "BIOS-A",
+            },
+        },
+    }
+    model = AsyncMock(side_effect=['{"name":"upgrade_server"}', json.dumps(plan)])
+    monkeypatch.setattr(app.llm_client, "generate_response", model)
+    reply = client.post("/chat/message", json={"message": "Prepare Dell update"})
+    assert reply.status_code == 200
+    assert reply.json["result"]["status"] == "invalid"
+    assert client.get("/api/automations/list").json == {}

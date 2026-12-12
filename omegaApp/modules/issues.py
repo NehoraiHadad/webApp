@@ -8,9 +8,10 @@ from flask.cli import with_appcontext
 from werkzeug.exceptions import abort
 
 from ..db import get_db
-from ..worker_status import heartbeat
+from ..home_summary import on_duty
 from ..logger_manager import LoggerManager
 from ..security import allowed, integration_write_allowed, require_integration_write
+from ..worker_status import heartbeat
 from .jira_integration import JiraIntegration
 from .jira_jobs import enqueue, run_job
 from .jira_rest import JiraFailure
@@ -74,6 +75,7 @@ def default_project():
 def index():
     return render_template(
         "issues/index.html",
+        duty=on_duty(),
         can_edit=allowed("issues.edit"),
         can_create_jira=allowed("jira.create") and integration_write_allowed("jira"),
         can_sync=allowed("jira.sync"),

@@ -4,7 +4,7 @@ import logging
 
 from flask import current_app
 
-from . import update_firmware_server
+from . import dell_update, update_firmware_server
 from .dell_inventory import ALIAS, TAG
 from .redfish import RedfishError
 
@@ -154,19 +154,14 @@ async def search_server(criteria: str, query: str, provider: str = "ucs") -> dic
         }
 
 
-async def get_firmware_versions() -> dict:
-    """
-    Get available firmware versions for a server.
-    Can be used both as a module function and through the API.
-
-
-    Returns:
-        Dict with status, data and response message
-    """
+async def get_firmware_versions(provider="ucs") -> dict:
+    """Expose approved package metadata only, never artifact locations."""
+    if provider not in ("ucs", "dell"):
+        return {"status": "invalid", "response": "ספק השרת אינו נתמך"}
     try:
-        logger.info("Getting firmware versions")
-
-        if current_app.config.get("USE_FIXTURES", False):
+        if provider == "dell":
+            versions = dell_update.list_packages()
+        elif current_app.config.get("USE_FIXTURES", False):
             versions = MOCK_FIRMWARE_LIST
         else:
             versions = update_firmware_server.get_firmware_list()
@@ -174,10 +169,14 @@ async def get_firmware_versions() -> dict:
         return {
             "status": "success",
             "data": versions,
-            "response": f"הגרסאות הזמינות הן: {', '.join(v['name'] for v in versions)}",
+            "response": (
+                f"הגרסאות הזמינות הן: {', '.join(v['name'] for v in versions)}"
+                if versions
+                else "אין חבילות קושחה זמינות"
+            ),
         }
     except Exception as error:  # noqa: BLE001 - The SDK exposes vendor-specific failures.
-        logger.warning("UCS firmware lookup failed (%s)", type(error).__name__)
+        logger.warning("%s firmware lookup failed (%s)", provider, type(error).__name__)
         return {
             "status": "error",
             "response": "אירעה שגיאה בקבלת גרסאות הקושחה",

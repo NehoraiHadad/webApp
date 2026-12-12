@@ -20,7 +20,7 @@ from ..modules.inventory_batches import (
     receipt,
     save_result,
 )
-from ..modules.server_dashboard import ServerDataManager
+from ..modules.server_dashboard import get_server_manager
 from ..security import allowed, require_integration_write
 
 server_dashboard = Blueprint("server_dashboard", __name__)
@@ -31,14 +31,6 @@ BATCH_LIMIT = 25
 @server_dashboard.record_once
 def register_worker(state):
     state.app.cli.add_command(inventory_worker)
-
-
-def get_server_manager():
-    if "inventory" not in current_app.extensions:
-        current_app.extensions["inventory"] = ServerDataManager(
-            current_app.config["SERVERS_DATA_DIR"]
-        )
-    return current_app.extensions["inventory"]
 
 
 @server_dashboard.get("/dashboard")

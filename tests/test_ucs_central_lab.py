@@ -284,3 +284,55 @@ def test_jira_cloud_with_ucs_lab(app, client, monkeypatch, request):
         time.sleep(3)
     assert client.get(issue).json["jira_issue_id"] == remote_id
     print(f"Jira lab issue: {remote['key']}")
+
+
+def test_verified_ucs_upgrade_reconciles_lost_ita_reply(
+    app, client, monkeypatch, central_lab, approved_lab_job
+):
+    """The first patch succeeds remotely but its response is lost."""
+    import requests
+
+    from omegaApp.db import get_db
+
+    app.config.update(DCIM_WRITE_ENABLED=True, DCIM_FIRMWARE_PROPERTY="UCS Bundle")
+    transport = app.extensions["dcim_transport"]
+    transport.base = "https://lab.example/api/current"
+    properties = {"UCS Bundle": SOURCE_VERSION}
+    asset = {
+        "id": "lab",
+        "type": "server",
+        "serialNumber": SERIAL,
+        "customProperties": properties,
+    }
+    writes = []
+
+    def request(method, path, **kwargs):
+        assert central_lab.changes[-1] == "restore"
+        if path == "assets/search":
+            assert kwargs["params"]["q"] == SERIAL
+            return SimpleNamespace(json=lambda: [asset])
+        assert path == "assets/lab"
+        if method == "GET":
+            return SimpleNamespace(json=lambda: asset, headers={"ETag": '"1"'})
+        assert method == "PATCH"
+        assert kwargs["headers"]["If-Match"] == '"1"'
+        writes.append(kwargs["json"])
+        properties["UCS Bundle"] = kwargs["json"][0]["value"]
+        raise requests.Timeout()
+
+    monkeypatch.setattr(transport, "request", request)
+    job = approved_lab_job
+    assert_completed_upgrade(app, client, monkeypatch, central_lab, job)
+    pending = client.get(f"{API}/list").json[job]["dcim_sync"]
+    assert pending["status"] == "pending"
+    assert pending["asset_id"] == "lab"
+    with app.app_context(), get_db() as db:
+        db.execute("UPDATE firmware_sync SET next_attempt=0")
+    run_worker(app)
+    detail = client.get(f"{API}/list").json[job]
+    assert detail["dcim_sync"]["status"] == "synced"
+    assert detail["status"] == detail["phase"] == "completed"
+    assert writes == [
+        [{"op": "add", "path": "/customProperty/UCS Bundle", "value": PACKAGES[TARGET]}]
+    ]
+    assert central_lab.changes.count("reboot") == 1

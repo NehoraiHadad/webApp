@@ -1,7 +1,7 @@
+import time
 from abc import ABC, abstractmethod
 from enum import Enum
-import time
-from typing import Dict, Any
+from typing import Any
 
 
 class AutomationStatus(Enum):
@@ -41,7 +41,7 @@ class AutomationBase(ABC):
         self.status = AutomationStatus.FAILED
         self.end_time = time.time()
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         return {
             "instance_id": self.instance_id,
             "status": self.status.value,

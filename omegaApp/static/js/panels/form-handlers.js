@@ -37,6 +37,21 @@ function initializeEditForm() {
 function initializeFilterForm() {
     if (filterForm) {
         filterForm.addEventListener("submit", handleFilterSubmit);
+        function clearLinkedRack() {
+            const url = new URL(location.href);
+            if (url.searchParams.has('rack') && rackSelect.value !== url.searchParams.get('rack')) {
+                url.searchParams.delete('rack');
+                history.replaceState(history.state, '', url);
+            }
+        }
+        filterForm.addEventListener('change', clearLinkedRack);
+        document.getElementById('reset-panels').addEventListener('click', () => {
+            filterForm.reset();
+            clearLinkedRack();
+            loadData('room');
+            filterInput.focus();
+        });
+        document.getElementById('panel-state').addEventListener('change', () => loadData());
     }
 
     if (roomSelect && rackSelect) {

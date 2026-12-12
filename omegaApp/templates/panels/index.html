@@ -1,71 +1,58 @@
 {% extends 'base.html' %}
 
+{% block title %}מלאי פאנלים{% endblock %}
 {% block content %}
-
-<div style="text-align: center; align-self: start;">
-
-    <h1>ממשק להצגת הפאנלים באולמות</h1>
-    <h4 style="color: rgba(0,0,0,50%);">לצורך מיפוי וחיפוש יעילים</h4>
-
+<link rel="stylesheet" href="{{ url_for('static', filename='css/panels.css') }}">
+<section class="panel-inventory" aria-label="מלאי פאנלים">
+    <div class="panel-heading">
+        <h1>מלאי פאנלים</h1>
+        <div class="panel-actions">
+            <button type="button" class="route-search-btn">חיפוש מסלול</button>
+            <button type="button" class="ports-status-btn">מצב פורטים וסטטיסטיקה</button>
+            {% if allowed('panels.sync') %}
+            <button type="button" id="pull-panel-link">עדכון מלאי מ־IT Advisor</button>
+            {% endif %}
+            <button type="button" class="download-btn" aria-label="הורד CSV">הורדת CSV</button>
+        </div>
+    </div>
     <form id="filter-form" method="GET">
-        <div>
-
-            <select name="room" id="room-select">
-                <option value="">כל האולמות</option>
-            </select>
-            <select name="rack" id="rack-select">
-                <option value="">כל המסדים</option>
-            </select>
-        </div>
-        <div>
-
-            <input type="text" name="search" id="filter-input" placeholder="חיפוש ארון, אולם או שם">
-            <button type="submit" id="filter-button">סנן</button>
-        </div>
-        <div class="button-group">
-            <button type="button" class="route-search-btn btn btn-secondary" aria-label="חפש מסלול">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M9 18l6-6-6-6"/>
-                </svg>
-                <span>חפש מסלול</span>
-                <span class="beta-tag">BETA</span>
-            </button>
-            <button type="button" class="ports-status-btn btn btn-secondary" aria-label="סטטוס פורטים">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
-                    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
-                    <path d="M12 11v6M9 14h6"/>
-                </svg>
-                <span>סטטיסטיקה</span>
-                <span class="temp-tag">חדש!</span>
-            </button>
-            <button class="download-btn" type="button" aria-label="הורד CSV">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                    <polyline points="7 10 12 15 17 10"/>
-                    <line x1="12" y1="15" x2="12" y2="3"/>
-                </svg>
-            </button>
-        </div>
+        <input type="search" name="search" id="filter-input" placeholder="שם, אולם, מסד או מזהה DCIM" aria-label="חיפוש פאנל">
+        <select name="room" id="room-select" aria-label="אולם">
+            <option value="">כל האולמות</option>
+        </select>
+        <select name="rack" id="rack-select" aria-label="מסד">
+            <option value="">כל המסדים</option>
+        </select>
+        <select id="panel-state" aria-label="מצב הפאנל">
+            <option value="">כל המצבים</option>
+            <option value="active">פעילים</option>
+            <option value="inactive">לא פעילים</option>
+            <option value="low">פחות מ־5 פורטים ליעד</option>
+            <option value="sync">דורשים בדיקת סנכרון</option>
+        </select>
+        <button type="submit" id="filter-button">חיפוש</button>
+        <button type="button" id="reset-panels">איפוס</button>
     </form>
+    <p id="panel-count" role="status"></p>
     <div id="loading-spinner" class="spinner-container">
         <div class="spinner"></div>
     </div>
     <div id="spinner"></div>
-    <div class="table-wrapper">
+    <div class="table-wrapper" tabindex="0" role="region" aria-label="טבלת פאנלים">
         <table>
             <thead>
                 <tr>
-                    <th></th>
-                    <th>DCIM id</th>
+                    <th>פעולות</th>
+                    <th>DCIM ID</th>
                     <th>אולם</th>
                     <th>שם</th>
                     <th>מסד</th>
                     <th>U</th>
                     <th>ממשק</th>
-                    <th>גודל (ב U)</th>
+                    <th>גודל (U)</th>
                     <th>יעד</th>
-                    <th>פעיל?</th>
-                    <th>פורטים שנשארו</th>
+                    <th>מצב</th>
+                    <th>פורטים פנויים</th>
                     <th>סיווג</th>
                     <th>תאריך יצירה</th>
                     <th>תאריך עדכון</th>
@@ -82,13 +69,13 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title">עדכון פרטי פאנל</h2>
-                <span class="modal-close">&times;</span>
+                <button type="button" class="modal-close" aria-label="סגירה">&times;</button>
             </div>
             <div class="modal-body">
                 <form id="edit-form">
                     <div class="edit-form-col">
                         <div class="form-group">
-                            <label class="form-label">שם</label>
+                            <label class="form-label" for="edit-name">שם</label>
                             <input type="text" class="form-control-text" id="edit-name">
                         </div>
                         <div class="form-group">
@@ -110,12 +97,12 @@
                                     <div class="interface-radio">
                                         <input type="radio" name="radio-interface" class="form-control-radio"
                                             id="edit-interface-MM-LC" value="MM-LC" />
-                                        <label for="MM-LC">MM-LC</label>
+                                        <label for="edit-interface-MM-LC">MM-LC</label>
                                     </div>
                                     <div class="interface-radio">
                                         <input type="radio" name="radio-interface" class="form-control-radio"
                                             id="edit-interface-SM-LC" value="SM-LC" />
-                                        <label for="SM-LC">SM-LC</label>
+                                        <label for="edit-interface-SM-LC">SM-LC</label>
                                     </div>
                                 </div>
                                 <div class="interfac-radio-sub-container">
@@ -123,12 +110,12 @@
                                     <div class="interface-radio">
                                         <input type="radio" name="radio-interface" class="form-control-radio"
                                             id="edit-interface-MM-SC" value="MM-SC" />
-                                        <label for="MM-SC">MM-SC</label>
+                                        <label for="edit-interface-MM-SC">MM-SC</label>
                                     </div>
                                     <div class="interface-radio">
                                         <input type="radio" name="radio-interface" class="form-control-radio"
                                             id="edit-interface-SM-SC" value="SM-SC" />
-                                        <label for="SM-SC">SM-SC</label>
+                                        <label for="edit-interface-SM-SC">SM-SC</label>
                                     </div>
                                 </div>
                                 <div class="interfac-radio-sub-container">
@@ -136,7 +123,7 @@
                                     <div class="interface-radio">
                                         <input type="radio" name="radio-interface" class="form-control-radio"
                                             id="edit-interface-RJ" value="RJ" />
-                                        <label for="RJ">RJ</label>
+                                        <label for="edit-interface-RJ">RJ</label>
                                     </div>
                                 </div>
                             </div>
@@ -146,11 +133,11 @@
                             <div class="classification-checkboxes">
                                 <label for="edit-classification-red" class="checkbox-container"
                                     id="checkbox-container-red">
-                                    <input type="checkbox" id="edit-classification-red" value="red">
+                                    <input type="checkbox" id="edit-classification-red" aria-label="אדום" value="red">
                                 </label>
                                 <label for="edit-classification-black" class="checkbox-container"
                                     id="checkbox-container-black">
-                                    <input type="checkbox" id="edit-classification-black" value="black">
+                                    <input type="checkbox" id="edit-classification-black" aria-label="שחור" value="black">
                                 </label>
                             </div>
 
@@ -204,17 +191,11 @@
         </div>
     </div>
 
-    {% if allowed('panels.sync') %}
-    <div id="red-pull-panel-link">
-        <button type="button" id="pull-panel-link">עדכון מלאי הפאנלים מ־IT Advisor</button>
-    </div>
-    {% endif %}
-
     <div id="portsStatusModal" class="modal">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title">סטטיסטיקה ומצב פורטים</h2>
-                <span class="modal-close">&times;</span>
+                <button type="button" class="modal-close" aria-label="סגירה">&times;</button>
             </div>
             <div class="modal-tabs">
                 <button class="tab-button active" data-tab="ports-status">סטטוס פורטים</button>
@@ -243,6 +224,6 @@
         </div>
     </div>
 
-    <script type="module" src="{{ url_for('static', filename='js/panels/index.js') }}"></script>    
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/panels.css') }}">    
-    {% endblock %}
+</section>
+<script type="module" src="{{ url_for('static', filename='js/panels/index.js') }}"></script>
+{% endblock %}

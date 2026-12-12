@@ -11,6 +11,9 @@ import {
 const { modal } = elements;
 
 export function initializeModal() {
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && modal.classList.contains('fade-in')) closeModal();
+    });
     const closeSpan = modal.querySelector(".modal-close");
     if (closeSpan) {
         closeSpan.addEventListener('click', () => closeModal());
@@ -30,6 +33,7 @@ export function openModal() {
     modal.classList.add('fade-in');
     modal.classList.remove('fade-out');
     lockBodyScroll();
+    document.getElementById('edit-name').focus();
 }
 
 export function closeModal() {
@@ -54,7 +58,6 @@ export function closeModal() {
 
 export async function handleEditClick(event) {
     const rowId = event.currentTarget.dataset.rowId;
-    console.log("Edit button clicked for row ID:", rowId);
 
     try {
         const response = await fetch(`${encodeURIComponent(rowId)}/edit`);
@@ -78,7 +81,7 @@ function populateEditForm(data) {
         name: document.getElementById('edit-name'),
         room: document.getElementById('edit-room'),
         rack: document.getElementById('edit-rack'),
-        U: document.getElementById('edit-U'),
+        u: document.getElementById('edit-U'),
         size: document.getElementById('edit-size'),
         destination: document.getElementById('edit-destination'),
         how_many_ports_remain: document.getElementById('edit-how_many_ports_remain'),

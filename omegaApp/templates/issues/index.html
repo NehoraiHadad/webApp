@@ -21,13 +21,13 @@
                             <rect x="3" y="14" width="7" height="7" rx="2" />
                             <rect x="14" y="14" width="7" height="7" rx="2" />
                         </svg>
-                        תצוגת כרטיסים
+                        כרטיסים
                     </button>
                     <button class="view-btn" data-view="table">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                             <path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18" />
                         </svg>
-                        תצוגת טבלה
+                        טבלה
                     </button>
                 </div>
                 <button class="btn btn-primary" {% if not can_edit %}hidden disabled{% endif %}>
@@ -39,18 +39,29 @@
             </div>
         </div>
         <div class="header-right">
+            {% if duty %}<a class="duty-link" href="{{ url_for('duty_roster.index') }}">{{ 'בתורנות כעת' if duty.active else 'תורנות היום' }} · {{ duty.name or 'טרם שובץ תורן' }}{% if duty.conflict %} · קיימת התנגשות{% endif %}</a>{% endif %}
             <div id="user-info-root">{{ g.username }}</div>
             {% if can_sync %}<button type="button" id="sync-jira">סנכרון Jira</button>{% endif %}
         </div>
     </div>
 
     <div class="filters-section">
-        <select id="filter-status" class="filter-select">
-            <option value="all">הכל</option>
+        <input id="issue-search" type="search" aria-label="חיפוש בתקלות" placeholder="שרת, סריאל, קריאה, תיאור או מפתח Jira" dir="auto">
+        <select aria-label="סטטוס תקלה" id="filter-status" class="filter-select">
+            <option value="all">כל הסטטוסים</option>
             <option value="open">תקלות פתוחות</option>
             <option value="in_progress">תקלות בטיפול</option>
             <option value="resolved">תקלות שנפתרו</option>
         </select>
+        <select id="issue-priority" class="filter-select" aria-label="עדיפות">
+            <option value="">כל העדיפויות</option>
+            <option value="high">גבוהה</option>
+            <option value="medium">בינונית</option>
+            <option value="low">נמוכה</option>
+        </select>
+        <label><input type="checkbox" id="jira-attention"> נדרש טיפול ב־Jira</label>
+        <button type="button" id="clear-issue-filters">איפוס סינון</button>
+        <output id="issue-count" aria-live="polite"></output>
     </div>
 
     <!-- Cards View -->
@@ -100,11 +111,11 @@
     </div>
 
     <!-- Modal for new issue -->
-    <div id="new-issue-modal" class="modal">
+    <div id="new-issue-modal" class="modal" role="dialog" aria-modal="true" aria-label="תקלה">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title">תקלה חדשה</h2>
-                <span class="modal-close">&times;</span>
+                <button class="modal-close" type="button" aria-label="סגירה">&times;</button>
             </div>
             <div class="modal-body">
                 <form id="issue-form" autocomplete="off">
@@ -173,32 +184,17 @@
     <div id="notifications-container"></div>
 
     <!-- Issue Details Modal -->
-    <div id="issue-details-modal" class="modal">
+    <div id="issue-details-modal" class="modal" role="dialog" aria-modal="true" aria-label="תקלה">
         <div class="modal-content">
             <!-- Content will be dynamically inserted here -->
         </div>
     </div>
 </div>
 
-<script type="module" src="{{url_for('static', filename = 'js/issues/IssuesManager.js')}}"></script>
 <script type="module">
-    console.log('Script block started');
-    document.addEventListener('DOMContentLoaded', async () => {
-        console.log('DOM loaded');
-        try {
-            console.log('Attempting to load IssuesManager...');
-            const moduleUrl = "{{ url_for('static', filename='js/issues/IssuesManager.js') }}";
-            console.log('Module URL:', moduleUrl);
-            const module = await import(moduleUrl);
-            console.log('Module loaded:', module);
-            window.issuesManager = new module.IssuesManager();
-            console.log('IssuesManager initialized');
-
-            const {renderUserInfo} = await import("{{ url_for('static', filename='js/issues/components/UserInfo.js') }}");
-            renderUserInfo(document.getElementById('user-info-root'));
-        } catch (error) {
-            console.error('Error initializing components:', error);
-        }
-    });
+    import { IssuesManager } from "{{ url_for('static', filename='js/issues/IssuesManager.js') }}";
+    import { renderUserInfo } from "{{ url_for('static', filename='js/issues/components/UserInfo.js') }}";
+    window.issuesManager = new IssuesManager();
+    renderUserInfo(document.getElementById('user-info-root'));
 </script>
 {% endblock %}

@@ -1,4 +1,5 @@
-from typing import Dict, Any
+from typing import Any
+
 from .logger_manager import LoggerManager
 
 logger = LoggerManager().get_logger()
@@ -7,7 +8,7 @@ class ServerManager:
     def __init__(self):
         logger.info("Initializing ServerManager")
         
-    async def search_server(self, search_type: str, search_term: str) -> Dict[str, Any]:
+    async def search_server(self, search_type: str, search_term: str) -> dict[str, Any]:
         """Search for a server by name, serial number, or location"""
         logger.info(f"Searching server with {search_type}={search_term}")
         
@@ -24,7 +25,7 @@ class ServerManager:
             }
         }
         
-    async def get_firmware_versions(self, server_id: str) -> Dict[str, Any]:
+    async def get_firmware_versions(self, server_id: str) -> dict[str, Any]:
         """Get available firmware versions for a server"""
         logger.info(f"Getting firmware versions for server {server_id}")
         
@@ -39,7 +40,7 @@ class ServerManager:
             ]
         }
         
-    async def upgrade_server(self, server_id: str, firmware_version: str) -> Dict[str, Any]:
+    async def upgrade_server(self, server_id: str, firmware_version: str) -> dict[str, Any]:
         """Upgrade a server to a specific firmware version"""
         logger.info(f"Upgrading server {server_id} to version {firmware_version}")
         

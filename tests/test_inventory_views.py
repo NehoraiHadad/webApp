@@ -227,3 +227,56 @@ def test_interrupted_deferred_write_never_replays(app, client, monkeypatch):
     )
     receipt = client.get("/api/servers/dcim/batches/" + batch).json
     assert receipt["complete"] and receipt["results"]["a"]["status"] == "unknown"
+
+
+def test_power_summary_and_inventory_measurement_require_unique_serial(app, client):
+    raw = {
+        "a": {"Serial": "srv2023001", "Power": {"Avg": 0}},
+        "b": {"Serial": "SRV2023002", "Power": {"Avg": 150}},
+        "c": {"Serial": "SRV2023002", "Power": {"Avg": 175}},
+        "d": {"Power": {"Avg": 200}},
+    }
+    file = inventory(app) / "sensors.json"
+    file.write_text(json.dumps(raw))
+
+    def results():
+        return client.post(
+            "/powerConsumer/search", data={"query": "Server", "type": "server"}
+        ).get_data(as_text=True)
+
+    page = results()
+    assert "3 מתוך 3" in page
+    assert "1,400 ואט" in page
+    assert "1,008.00 קוט״ש" in page
+    assert page.count("הספק ממוצע במלאי השרתים") == 1
+    assert "<strong>0 ואט</strong>" in page
+    file.write_text("{")
+    assert "הספק ממוצע במלאי השרתים" not in results()
+
+
+def test_zero_tariff_preserves_energy_and_invalid_load_does_not_crash(app):
+    app.config["POWER_PRICE_PER_KWH"] = 0
+    with app.app_context():
+        estimate = estimate_costs(125)
+        assert estimate["energyKwh"] == [0.13, 3, 90, 1095]
+        assert estimate["totalCosts"] == [0, 0, 0, 0]
+        assert estimate_costs("1e200") is None
+
+
+def test_power_summary_counts_zero_and_excludes_missing_load(client, monkeypatch):
+    from omegaApp.modules.server_manager import MOCK_SERVERS
+
+    monkeypatch.setitem(
+        MOCK_SERVERS["srv-001"], "powerConsumer", {"estimatedLoad": 0, "nameplate": 750}
+    )
+    monkeypatch.setitem(
+        MOCK_SERVERS["srv-002"],
+        "powerConsumer",
+        {"estimatedLoad": None, "nameplate": 1000},
+    )
+    page = client.post(
+        "/powerConsumer/search", data={"query": "Server", "type": "server"}
+    ).get_data(as_text=True)
+    assert "2 מתוך 3" in page
+    assert "252.00 קוט״ש" in page
+    assert "אין אומדן הספק תקין" in page

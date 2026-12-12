@@ -2,6 +2,7 @@
 
 import json
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import requests
@@ -103,17 +104,28 @@ class DellInventory:
         target = index.get(query.lower())
         return self.read(target) if target else None
 
-    def read(self, target):
+    @contextmanager
+    def connection(self, target):
         with requests.Session() as session:
             session.auth = self.auth
             client = RedfishClient(session, target.origin, self.ca)
+            yield client
+
+    @contextmanager
+    def system(self, target, *, require_single=False):
+        with self.connection(target) as client:
             root = client.get(ROOT)
             systems = reference(root, "Systems")
             if not systems:
                 raise RedfishError("invalid_response")
+            servers = list(client.members(systems, "SerialNumber"))
+            # SimpleUpdate is controller-wide. A matching Service Tag alone
+            # cannot scope a write on a controller managing several systems.
+            if require_single and len(servers) != 1:
+                raise RedfishError("ambiguous_target")
             matching = [
                 system
-                for system in client.members(systems, "SerialNumber")
+                for system in servers
                 if isinstance(system.get("SerialNumber"), str)
                 and system["SerialNumber"].strip().casefold()
                 == target.service_tag.casefold()
@@ -124,6 +136,10 @@ class DellInventory:
             manufacturer = text(system.get("Manufacturer"))
             if not manufacturer or not manufacturer.casefold().startswith("dell"):
                 raise RedfishError("identity_mismatch")
+            yield client, root, system
+
+    def read(self, target):
+        with self.system(target) as (client, root, system):
             status = system.get("Status")
             status = status if isinstance(status, dict) else {}
             firmware_status, firmware = firmware_inventory(client, root)
@@ -132,7 +148,7 @@ class DellInventory:
                 "id": target.alias,
                 "name": text(system.get("HostName")) or target.alias,
                 "serial": target.service_tag,
-                "manufacturer": manufacturer,
+                "manufacturer": text(system["Manufacturer"]),
                 "model": text(system.get("Model")),
                 "health": text(status.get("HealthRollup"))
                 or text(status.get("Health")),

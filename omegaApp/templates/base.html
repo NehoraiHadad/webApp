@@ -1,137 +1,76 @@
+{% from "shell.html" import sections, icon, asset_search with context %}
+{% set navigation = [('omega.index', 'ראשי', '', '')] + sections %}
 <!DOCTYPE html>
 <html lang="he" dir="rtl" data-user="{{ g.username }}" data-app-root="{{ request.script_root }}" data-capabilities='{{ g.capabilities | default([]) | list | tojson }}'>
-
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="{{ url_for('static', filename='Ω.jpg') }}">
-    <title>{% block title %}אומגה מטה{% endblock %}</title>
+    <title>{% block title %}{% for endpoint, name, description, symbol in navigation if request.endpoint == endpoint %}{{ name }}{% else %}חיפוש נכסים{% endfor %} · אומגה{% endblock %}</title>
     {% if request.endpoint in ('panels.index', 'server_dashboard.index', 'powerConsumer.search', 'log_viewer.view_logs') %}
     <script defer src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
     {% endif %}
-    <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/heebo.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tutorial.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/features/chat/index.css') }}">
     {% if request.endpoint in ('server_dashboard.index', 'log_viewer.view_logs') %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/features/dashboard/charts/charts.css') }}">
+    {% elif request.endpoint == 'panels.index' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/features/panels/index.css') }}">
+    {% elif request.endpoint == 'duty_roster.index' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/duty-roster.css') }}">
+    {% elif request.endpoint == 'powerConsumer.search' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/power-consumer.css') }}">
     {% endif %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/features/chat/index.css') }}">
     {% block head %}{% endblock %}
 </head>
-
 <body>
-    <header>
-        {%block header %}
-        <h1>אומגה <span style="font-family: sans-serif;">Ω</span></h1>
-        <nav>
-            <ul>
-                <li>
-                    <button id="openSearchBtn" aria-label="חיפוש שרת או מסד">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <path
-                                d="M11 19C15.4183 19 19 15.4183 19 11C19 6.58172 15.4183 3 11 3C6.58172 3 3 6.58172 3 11C3 15.4183 6.58172 19 11 19Z"
-                                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-                            <path d="M21 21L16.65 16.65" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                stroke-linejoin="round" />
-                        </svg>
-                    </button>
-                </li>
-                <li>
-                    <a href="{{url_for('index')}}" class="{{ 'active' if request.endpoint == 'omega.index' }}">ראשי</a>
-                </li>
-                <li>
-                    <a href="{{url_for('panels.index')}}"
-                        class="{{ 'active' if request.endpoint == 'panels.index' }}">פאנלים</a>
-                </li>
-                <li>
-                    <a href="{{url_for('automations.index')}}"
-                        class="{{ 'active' if request.endpoint == 'automations.index' }}">אוטומציות</a>
-                </li>
-                <li>
-                    <a href="{{ url_for('issues.index') }}">ניהול תקלות</a>
-                </li>
-                <li>
-                    <a href="{{ url_for('server_dashboard.index') }}" 
-                        class="{{ 'active' if request.endpoint == 'server_dashboard.index' }}">דשבורד שרתים</a>
-                </li>
-                <li>
-                    <a href="{{ url_for('duty_roster.index') }}" 
-                        class="{{ 'active' if request.endpoint == 'duty_roster.index' }}">ניהול תורנויות</a>
-                </li>
-                {% if allowed('logs.read') %}
-                <li>
-                    <a href="{{ url_for('log_viewer.view_logs') }}" 
-                        class="{{ 'active' if request.endpoint == 'log_viewer.view_logs' }}">הצגת לוגים</a>
-                </li>
-                {% endif %}
-            </ul>
+    <a href="#main-content" class="skip-link">דילוג לתוכן</a>
+    <header class="app-header">
+        {% block header %}
+        <button id="menu-toggle" type="button" aria-controls="main-nav" aria-expanded="false" aria-label="תפריט ניווט">{{ icon('menu') }}</button>
+        <a class="brand" href="{{ url_for('index') }}"><span aria-hidden="true">Ω</span> אומגה</a>
+        <nav id="main-nav" aria-label="ניווט ראשי">
+            {% for endpoint, name, description, symbol in navigation %}
+            <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ name }}</a>
+            {% endfor %}
         </nav>
+        <button type="button" id="openSearchBtn" aria-label="חיפוש שרת או מסד" aria-haspopup="dialog"
+                aria-controls="searchContainer" aria-keyshortcuts="Control+k Meta+k">
+            {{ icon('search', 19) }}<span>חיפוש</span><kbd dir="ltr">Ctrl K</kbd>
+        </button>
+        <button type="button" id="open-guide" aria-label="מדריך למערכת" aria-haspopup="dialog" title="מדריך למערכת (Shift + R)">{{ icon('help') }}</button>
         {% endblock %}
     </header>
-    <section id="searchContainer">
-        <div id="searchChoices">
-            <form id="searchForm" method="post" action="{{ url_for('server_manager.search') }}">
-                <select name="type" id="selectType">
-                    <option value="server">שרת</option>
-                    <option value="rack">מסד</option>
-                </select>
-                <input type="text" name="query" id="search" placeholder="שם או מיקום" required>
-                <button id="searchSubmitBtn" type="submit" class="btn">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                        <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke-width="2" stroke-linecap="round"
-                            stroke-linejoin="round" />
-                    </svg>
-                </button>
-            </form>
+    <dialog id="searchContainer" class="shell-dialog" aria-labelledby="search-title">
+        <div class="dialog-heading">
+            <h2 id="search-title">חיפוש במלאי</h2>
+            <button type="button" aria-label="סגירת החיפוש">{{ icon('close') }}</button>
         </div>
-    </section>
-    <main>
+        {{ asset_search('searchForm') }}
+    </dialog>
+    <dialog id="app-guide" class="shell-dialog" aria-labelledby="guide-title">
+        <div class="dialog-heading">
+            <h2 id="guide-title">מדריך לאומגה</h2>
+            <button type="button" aria-label="סגירת המדריך">{{ icon('close') }}</button>
+        </div>
+        <p>לחיפוש שרת או מסד מכל מסך, לחצו על זכוכית המגדלת או על <kbd dir="ltr">Ctrl + K</kbd>.</p>
+        {% for endpoint, name, description, symbol in sections %}
+        <a class="guide-link" href="{{ url_for(endpoint) }}">
+            {{ icon(symbol) }}<span><strong>{{ name }}</strong>{{ description }}</span>{{ icon('arrow', 18) }}
+        </a>
+        {% endfor %}
+    </dialog>
+    <main id="main-content" tabindex="-1">
         <div id="notifications-container">
-
             {% for message in get_flashed_messages() %}
-            <div id="flash" class="notification error"> {{message}}</div>
+            <button type="button" class="notification error flash-message" title="סגירת ההודעה">{{ message }} {{ icon('close', 18) }}</button>
             {% endfor %}
-
         </div>
-
-        {% block content %} {% endblock %}
+        {% block content %}{% endblock %}
     </main>
-    {% block footer %}
-    {% endblock %}
-    <script type="module">
-        import { SearchManager } from "{{url_for('static', filename='js/search/search-manager.js')}}";
-        import { Tutorial } from "{{url_for('static', filename='js/tutorial.js')}}";
-
-        document.addEventListener('DOMContentLoaded', async () => {
-            // Initialize search functionality
-            new SearchManager();
-
-            try {
-                // Initialize tutorial
-                const tutorial = new Tutorial();
-                
-                // Show tutorial on first visit
-                if (!localStorage.getItem('tutorialShown')) {
-                    setTimeout(() => tutorial.start(), 1000);
-                }
-
-                // Add keyboard listener for 'Shift + R' key
-                document.addEventListener('keydown', (e) => {
-                    if (e.shiftKey && (e.key === 'R' || e.key === 'r')) {
-                        tutorial.start();
-                    }
-                });
-
-            } catch (error) {
-                console.error('Error initializing tutorial:', error);
-            }
-
-        });
-    </script>
-    
-
+    {% block footer %}{% endblock %}
+    <script type="module" src="{{ url_for('static', filename='js/index.js') }}"></script>
     <script type="module" src="{{ url_for('static', filename='js/features/chat/ChatInterface.js') }}"></script>
 </body>
-
 </html>

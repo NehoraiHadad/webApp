@@ -1,5 +1,7 @@
-from typing import Dict, List, Optional
 from enum import Enum
+
+import requests
+
 from ..logger_manager import LoggerManager
 from .dcim_client import AmbiguousAsset
 
@@ -36,7 +38,7 @@ class DCIMAnalyzer:
     def __init__(self, dcim_client):
         self.dcim_client = dcim_client
 
-    def analyze_server(self, server_data: Dict) -> Dict:
+    def analyze_server(self, server_data: dict) -> dict:
         """
         Analyze a single server against DCIM data
         Returns analysis results including match status and differences
@@ -75,16 +77,16 @@ class DCIMAnalyzer:
                 "differences": [],
                 "dcim_data": None,
             }
-        except Exception as e:
-            logger.error(f"Error analyzing server against DCIM: {str(e)}")
+        except (ValueError, TypeError, KeyError, requests.RequestException) as e:
+            logger.warning("DCIM comparison failed (%s)", type(e).__name__)
             return {
                 "status": DCIMMatchStatus.ERROR.value,
                 "differences": [],
                 "dcim_data": None,
-                "error": str(e),
+                "error": "לא ניתן לאמת את הנתונים מול DCIM",
             }
 
-    def _find_server_in_dcim(self, server_data: Dict) -> Optional[Dict]:
+    def _find_server_in_dcim(self, server_data: dict) -> dict | None:
         """
         Try to find server in DCIM using various identifiers
         Returns DCIM server data if found, None otherwise
@@ -120,7 +122,7 @@ class DCIMAnalyzer:
                 return {**details, "id": matches[0]["id"]}
         return None
 
-    def _compare_server_data(self, server_data: Dict, dcim_data: Dict) -> List[Dict]:
+    def _compare_server_data(self, server_data: dict, dcim_data: dict) -> list[dict]:
         """
         Compare server data with DCIM data and return list of differences
         """
@@ -145,19 +147,18 @@ class DCIMAnalyzer:
 
         return differences
 
-    def _get_nested_value(self, data: Dict, field_path: str) -> Optional[str]:
+    def _get_nested_value(self, data: dict, field_path: str) -> str | None:
         """
         Get value from nested dictionary using dot notation
         """
-        try:
-            value = data
-            for key in field_path.split("."):
-                value = value.get(key, {})
-            return value if value and not isinstance(value, dict) else None
-        except Exception:
-            return None
+        value = data
+        for key in field_path.split("."):
+            if not isinstance(value, dict):
+                return None
+            value = value.get(key)
+        return value if value and not isinstance(value, dict) else None
 
-    def update_dcim(self, server_data: Dict, fields_to_update: List[str]) -> Dict:
+    def update_dcim(self, server_data: dict, fields_to_update: list[str]) -> dict:
         """
         Update DCIM with server data for specified fields
         Returns update status and any errors
@@ -175,19 +176,23 @@ class DCIMAnalyzer:
                 if field in FIELDS:
                     dcim_field, _ = FIELDS[field]
                     value = self._get_nested_value(server_data, field)
-                    if value is not None:
-                        update_data[asset_field(dcim_server, dcim_field)] = value
+                    target = asset_field(dcim_server, dcim_field)
+                    if value is not None and value != dcim_server.get(target):
+                        update_data[target] = value
                         selected.append(field)
 
             # Perform update
             if update_data:
                 self.dcim_client.update_asset(dcim_server["id"], update_data)
+                observed = self.dcim_client.get_asset_details(dcim_server["id"])
+                if any(observed.get(key) != value for key, value in update_data.items()):
+                    return {"status": "error", "error": "השינוי טרם אומת ב־DCIM"}
                 return {"status": "success", "updated_fields": selected}
             else:
                 return {"status": "no_updates", "message": "No valid fields to update"}
 
         except AmbiguousAsset as exc:
             return {"status": "error", "error": str(exc), "candidates": exc.candidates}
-        except Exception as e:
-            logger.error(f"Error updating DCIM: {str(e)}")
-            return {"status": "error", "error": str(e)}
+        except (ValueError, TypeError, KeyError, requests.RequestException) as e:
+            logger.warning("DCIM update failed (%s)", type(e).__name__)
+            return {"status": "error", "error": "לא ניתן לאמת את הנתונים מול DCIM"}

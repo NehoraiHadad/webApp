@@ -1,62 +1,32 @@
-/* Edit Button */
-.edit-btn {
-    background-color: white;
-    border: none;
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    cursor: pointer;
+.panel-actions {
     display: flex;
     align-items: center;
-    justify-content: center;
-    box-shadow: var(--shadow-sm);
-    transition: all 0.3s ease;
+    gap: 8px;
+    flex-wrap: wrap;
 }
-
-.edit-btn:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
-    background-color: var(--primary-color);
+.panel-actions button, #filter-form button, #panels-table .edit-btn {
+    font: inherit;
+    font-size: .92rem;
+    font-weight: 600;
+    color: var(--primary-color);
+    background: white;
+    padding: 8px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    cursor: pointer;
+    min-height: 40px;
+}
+.panel-actions .route-search-btn {
+    background: var(--primary-color);
     color: white;
 }
-
-/* Download Button */
-.download-btn {
-    width: 36px;
-    padding: 0;
+#filter-form #filter-button { background: var(--primary-color); color: white; }
+#panels-table .edit-btn { min-height: 32px; padding: 4px 10px; }
+.panel-actions button:hover, #filter-form button:hover, #panels-table .edit-btn:hover {
+    border-color: var(--primary-color);
 }
-
-.download-btn svg {
-    width: 24px;
-    height: 24px;
-    margin: 0;
+.panel-inventory button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 650px) {
+    .panel-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+    .panel-actions button { padding: 6px; font-size: .86rem; height: 100%; }
 }
-
-.download-btn.loading {
-    width: 36px;
-    padding: 0;
-    background-color: var(--primary-color);
-}
-
-.download-btn.loading svg {
-    animation: bounce 1s infinite;
-}
-
-.download-btn.success {
-    background-color: var(--success-color);
-    width: 36px;
-    padding: 0;
-}
-
-.download-btn.success svg {
-    transform: scale(0.9);
-}
-
-@keyframes bounce {
-    0%, 100% {
-        transform: translateY(0);
-    }
-    50% {
-        transform: translateY(-3px);
-    }
-} 

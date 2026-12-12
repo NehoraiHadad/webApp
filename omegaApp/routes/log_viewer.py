@@ -1,8 +1,8 @@
+import re
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from heapq import merge
 from pathlib import Path
-import re
 
 from flask import Blueprint, abort, jsonify, render_template, request
 
@@ -45,9 +45,12 @@ def newest_events(path, first, last, keyword, severities):
             trailing.clear()
             if first and day < first:
                 return
-            if (not last or day <= last) and (not severities or level in severities):
-                if keyword in event.casefold():
-                    yield (day, time or ""), event
+            if (
+                (not last or day <= last)
+                and (not severities or level in severities)
+                and keyword in event.casefold()
+            ):
+                yield (day, time or ""), event
     except FileNotFoundError:
         # A rotation can remove a path between discovery and reading.
         return
@@ -101,7 +104,7 @@ def date_value(value):
 
 
 def utc_day():
-    return datetime.now(timezone.utc).date()
+    return datetime.now(UTC).date()
 
 
 @log_viewer.get("/logs")

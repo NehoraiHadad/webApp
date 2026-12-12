@@ -1,9 +1,10 @@
-from typing import Optional, Any
-from contextlib import closing, contextmanager
 import os
 import sqlite3
-from sqlite3 import Row
+from contextlib import closing, contextmanager
 from pathlib import Path
+from sqlite3 import Row
+from typing import Any
+
 import click
 from flask import current_app, g
 from flask.cli import with_appcontext
@@ -12,13 +13,11 @@ from flask.cli import with_appcontext
 class DatabaseError(Exception):
     """Base exception class for database operations"""
 
-    pass
 
 
 class ConnectionError(DatabaseError):
     """Exception raised for database connection errors"""
 
-    pass
 
 
 def get_db():
@@ -66,7 +65,7 @@ def init_db_command():
     click.echo("Initialized the database.")
 
 
-def execute_query(query: str, params: tuple = ()) -> Optional[list[Row]]:
+def execute_query(query: str, params: tuple = ()) -> list[Row] | None:
     """Execute a database query with error handling."""
     try:
         with get_db_connection() as db:

@@ -13,14 +13,16 @@ class ChatInterface {
         this.button.setAttribute('aria-expanded', 'false');
         this.button.setAttribute('aria-label', 'פתיחת צ׳אט');
         this.button.addEventListener('click', () => this.handleToggleChat());
-        document.body.appendChild(this.button);
+        this.button.setAttribute('aria-controls', 'chat-window');
+        document.querySelector('.app-header').appendChild(this.button);
         this.chatWindow = new ChatWindow({
             onSendMessage: this.handleSendMessage.bind(this),
             onToggleChat: this.handleToggleChat.bind(this),
             onSessionSwitch: this.handleSessionSwitch.bind(this)
         });
         
-        this.chatWindow.historyKey = this.sessionManager.key("recent_chat_sessions");
+        this.chatWindow.recentSessions = () => this.sessionManager.recentSessions();
+        this.chatWindow.currentSession = () => this.sessionManager.currentSessionId;
         this.isProcessing = false;
         
         this.renderConversation();
@@ -116,6 +118,7 @@ class ChatInterface {
         }
         
         this.button.setAttribute('aria-expanded', String(isActive));
+        this.button.setAttribute('aria-label', isActive ? 'סגירת צ׳אט' : 'פתיחת צ׳אט');
         if (isActive) this.chatWindow.element.querySelector('input').focus();
         else this.button.focus();
         this.updateAnimation(isActive);

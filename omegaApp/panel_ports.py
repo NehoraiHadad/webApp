@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import re
 import time
+from itertools import pairwise
 from uuid import UUID
 
 import click
@@ -15,9 +17,17 @@ from werkzeug.exceptions import BadRequest, Conflict, NotFound
 
 from .auth import transport
 from .db import get_db
-from .worker_status import heartbeat
 from .modules.panel_networkX import neighbor_racks
 from .security import integration_write_allowed
+from .worker_status import heartbeat
+
+
+def panel_destination(destination, name):
+    """Some older IT Advisor sites encode the destination only in the name."""
+    if destination:
+        return destination
+    parts = re.split(r"\s+to\s+", name or "", maxsplit=1, flags=re.IGNORECASE)
+    return parts[1] if len(parts) > 1 else ""
 
 
 def port_counts(value, destinations):
@@ -83,7 +93,7 @@ def validate_continuity(chain):
             colours.intersection_update(row["classification"].upper().split("+"))
     if not colours:
         raise Conflict("Route panels have incompatible classifications")
-    for (_, dest), (next_row, _) in zip(chain, chain[1:]):
+    for (_, dest), (next_row, _) in pairwise(chain):
         if next_row["rack"] not in dict(neighbor_racks(dest)):
             raise Conflict("Route panels are no longer connected")
 
@@ -145,7 +155,10 @@ def reserve(owner, request_id, steps, count):
         chain = []
         for panel_id, destination in keys:
             row = db.execute(
-                "SELECT * FROM panels WHERE dcim_id=?", (panel_id,)
+                """SELECT panels.*, panel_sync.state AS sync_state
+                   FROM panels LEFT JOIN panel_sync ON panel_sync.panel_id=panels.dcim_id
+                   WHERE panels.dcim_id=?""",
+                (panel_id,),
             ).fetchone()
             if row is None:
                 raise NotFound("Panel no longer exists")
@@ -159,6 +172,7 @@ def reserve(owner, request_id, steps, count):
             if (
                 str(row["status"]).lower() not in {"1", "true"}
                 or row["inventory_missing"]
+                or row["sync_state"] in ("conflict", "terminal")
                 or counts.get(destination, 0) < count
             ):
                 raise Conflict("המסלול השתנה או שאין מספיק פורטים פנויים")
@@ -182,7 +196,9 @@ def queue_changes(db, panel_id, changes, original):
     expected = json.loads(previous["expected"]) if previous else {}
     for field in changes:
         if field not in merged:
-            expected[field] = original[field]
+            expected.setdefault(field, original[field])
+    if "how_many_ports_remain" in changes:
+        expected.setdefault("destination", original["destination"])
     merged.update(changes)
     db.execute(
         """INSERT INTO panel_sync(panel_id,changes,expected,state) VALUES (?,?,?,?)
@@ -218,20 +234,42 @@ def comparable(field, value):
     return text
 
 
-def sync_asset(panel_id, desired, expected):
-    service = transport()
-    response = service.asset(panel_id)
+def read_asset(panel_id):
+    response = transport().asset(panel_id)
     remote = response.json()
-    if not isinstance(remote, dict) or remote.get("id", panel_id) != panel_id:
+    if not isinstance(remote, dict) or remote.get("id") != panel_id:
         raise ValueError("Invalid panel detail")
-    props = remote.get("customProperties") or {}
-    if not isinstance(props, dict):
+    if remote.get("type", "patch-panel") != "patch-panel":
+        raise RemoteConflict()
+    props = remote.get("customProperties", {})
+    if not isinstance(props, dict) or not isinstance(remote.get("name") or "", str):
         raise ValueError("Invalid custom properties")
+    fields = {
+        name: value.get("value") if isinstance(value, dict) else value
+        for name, value in props.items()
+    }
+    fields["name"] = remote.get("name")
+    fields["destination"] = panel_destination(fields.get("destination"), fields["name"])
+    return fields, response.headers.get("ETag")
+
+
+def check_destination(fields, desired, expected):
+    if (
+        "how_many_ports_remain" in desired
+        and "destination" not in desired
+        and "destination" in expected
+        and comparable("destination", fields["destination"])
+        != comparable("destination", expected["destination"])
+    ):
+        raise RemoteConflict()
+
+
+def sync_asset(panel_id, desired, expected):
+    fields, etag = read_asset(panel_id)
+    check_destination(fields, desired, expected)
     delta = {}
     for field, value in desired.items():
-        current = remote.get("name") if field == "name" else props.get(field)
-        if isinstance(current, dict):
-            current = current.get("value")
+        current = fields.get(field)
         if comparable(field, current) == comparable(field, value):
             continue
         if field not in expected or comparable(field, current) != comparable(
@@ -240,9 +278,15 @@ def sync_asset(panel_id, desired, expected):
             raise RemoteConflict()
         delta[field] = value
     if delta:
-        etag = response.headers.get("ETag")
         options = {"headers": {"If-Match": etag}} if etag else {}
-        service.asset(panel_id, "PATCH", json=patch_operations(delta), **options)
+        transport().asset(panel_id, "PATCH", json=patch_operations(delta), **options)
+        observed, _ = read_asset(panel_id)
+        check_destination(observed, desired, expected)
+        if any(
+            comparable(key, observed.get(key)) != comparable(key, value)
+            for key, value in desired.items()
+        ):
+            raise ValueError("IT Advisor has not confirmed the panel edit")
 
 
 def acknowledge(db, panel_id, sent):
@@ -263,6 +307,10 @@ def acknowledge(db, panel_id, sent):
         if not changes:
             db.execute("DELETE FROM panel_sync WHERE panel_id=?", (panel_id,))
             return True
+        if "how_many_ports_remain" in changes and "destination" in sent:
+            expected["destination"] = sent["destination"]
+        if "how_many_ports_remain" not in changes and "destination" not in changes:
+            expected.pop("destination", None)
         db.execute(
             """UPDATE panel_sync SET changes=?,expected=?,state='pending',attempts=0,
                       next_attempt_at=0,last_error=NULL WHERE panel_id=?""",
@@ -281,10 +329,15 @@ def deliver(panel_id, *, retry_blocked=False):
     try:
         with FileLock(f"{current_app.config['DATABASE']}.panel-{slot}.lock", timeout=0):
             row = db.execute(
-                "SELECT * FROM panel_sync WHERE panel_id=?", (panel_id,)
+                """SELECT panel_sync.*,panels.inventory_missing
+                   FROM panel_sync LEFT JOIN panels ON dcim_id=panel_id
+                   WHERE panel_id=?""",
+                (panel_id,),
             ).fetchone()
             if not row:
                 return True
+            if row["inventory_missing"] != 0:
+                return False
             if row["state"] in ("conflict", "terminal") and not retry_blocked:
                 return False
             state, reason = "paused", "writes_disabled"

@@ -1,124 +1,112 @@
 {% extends 'base.html' %}
-
+{% block title %}צריכת חשמל ועלויות · אומגה{% endblock %}
 {% block content %}
-<div class="power-consumer-container">
-    <div id="results-container">
-        {% if assets|length > 0 %}
-            {% for asset in assets %}
-            <div class="result-card" data-asset-id="{{ asset }}">
-                <div class="general-info">
-                    <h2>מידע כללי</h2>
-                    <div class="info-grid">
-                        <div class="info-item">
-                            <span class="label">סריאל:</span>
-                            <span class="value">{{ assets[asset]["data"]["serialNumber"] or 'לא קיים במערכת' }}</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="label">דגם:</span>
-                            <span class="value">{{ assets[asset]["data"]["modelName"] }}</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="label">שם:</span>
-                            <span class="value">{{ assets[asset]["data"]["name"] }}</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="label">מיקום:</span>
-                            <span class="value">{{ assets[asset]["basic_data"]["rackName"] if "power_consumer" in assets[asset] else assets[asset]["basic_data"]["parentName"] }}</span>
-                        </div>
-                    </div>
-                </div>
-
-                {% set estimate = estimates[asset] %}
-                {% if estimate %}
-                <div class="power-info">
-                    <h2>צריכת חשמל ועלויות</h2>
-                    <div class="power-stats">
-                        <div class="stat-box">
-                            <h3>הספק משוער</h3>
-                            <div class="power-data">
-                                <span class="power-value" data-watts="{{ estimate.powerValue }}">
-                                    {{ estimate.powerValue }} וואט
-                                </span>
-                            </div>
-                        </div>
-                        <div class="chart-container">
-                            <div class="chart-controls">
-                                <div class="chart-type-buttons">
-                                    <button class="chart-type-btn active" data-type="bar" title="תצוגת עמודות">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <rect x="3" y="3" width="4" height="18"/>
-                                            <rect x="10" y="8" width="4" height="13"/>
-                                            <rect x="17" y="5" width="4" height="16"/>
-                                        </svg>
-                                    </button>
-                                    <button class="chart-type-btn" data-type="line" title="תצוגת קו">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <path d="M3 12h18M3 6h18M3 18h18"/>
-                                        </svg>
-                                    </button>
-                                    <button class="chart-type-btn" data-type="pie" title="תצוגת עוגה">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                            <path d="M12 2a10 10 0 1 0 10 10H12V2z"/>
-                                            <path d="M12 12L2.5 7.5"/>
-                                        </svg>
-                                    </button>
-                                </div>
-                            </div>
-                            <canvas data-estimate='{{ estimate|tojson }}' id="powerChart_{{ asset }}" width="400" height="200"></canvas>
-                        </div>
-                        <p>אומדן לפי {{ estimate.tariff }} ₪ לקוט״ש ומכפיל נלווים {{ estimate.overhead }}</p>
-                        <div class="costs-grid">
-                            {% for title, costs in [('עלות חשמל בלבד', estimate.basicCosts), ('עלות כולל נלווים', estimate.totalCosts)] %}
-                            <div class="cost-column">
-                                <h4>{{ title }}</h4>
-                                {% for cost in costs %}
-                                <div class="cost-item">
-                                    <span>{{ estimate.labels[loop.index0] }}</span>
-                                    <span>{{ '%.2f'|format(cost) }} ₪</span>
-                                </div>
-                                {% endfor %}
-                            </div>
-                            {% endfor %}
-                        </div>
-                    </div>
-                </div>
-                {% elif "power_consumer" in assets[asset] %}<p>אין נתוני צריכה</p>{% endif %}
-            </div>
+<section class="power-consumer-container">
+    <header class="energy-heading">
+        <div>
+            <h1>צריכת חשמל ועלויות</h1>
+            <p>תוצאות עבור <bdi>{{ query }}</bdi> · {{ 'מסדים' if asset_type == 'rack' else 'שרתים' }}</p>
+        </div>
+        <form method="post" action="{{ url_for('server_manager.search') }}">
+            <input type="hidden" name="query" value="{{ query }}">
+            <input type="hidden" name="type" value="{{ asset_type }}">
+            <button>חזרה לרשימת הנכסים</button>
+        </form>
+    </header>
+    {% if assets %}
+    <dl class="energy-summary">
+        <div>
+            <dt>נכסים עם אומדן ב־DCIM</dt>
+            <dd>{{ estimated_count }} מתוך {{ assets|length }}</dd>
+        </div>
+        <div>
+            <dt>הספק משוער מצטבר</dt>
+            <dd>{{ '{:,}'.format(total.powerValue) ~ ' ואט' if total else 'אין נתון' }}</dd>
+        </div>
+        <div>
+            <dt>צריכה ל־30 ימים</dt>
+            <dd>{{ '{:,.2f}'.format(total.energyKwh[2]) ~ ' קוט״ש' if total else 'אין נתון' }}</dd>
+        </div>
+        <div>
+            <dt>עלות ל־30 ימים כולל נלווים</dt>
+            <dd>{{ '{:,.2f}'.format(total.totalCosts[2]) ~ ' ₪' if total else 'אין נתון' }}</dd>
+        </div>
+    </dl>
+    {% if estimated_count < assets|length %}
+    <p role="status">החישוב כולל רק נכסים עם אומדן הספק תקין.</p>
+    {% endif %}
+    {% if assets|length > 1 %}
+    <nav class="results-navigation" aria-label="בחירת נכס">
+        <button id="prev-result" disabled>הקודם</button>
+        <select id="choose-result" aria-label="נכס להצגה">
+            {% for key, asset in assets.items() %}
+            <option value="{{ loop.index0 }}">{{ loop.index }} · {{ asset.data.name or key }} · {{ asset.data.serialNumber or key }}</option>
             {% endfor %}
-        {% else %}
-            <div class="no-results">
-                <div class="no-results-content">
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                        <line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>
-                    </svg>
-                    <h2>לא נמצאו תוצאות</h2>
-                    <p>נסה לחפש עם מזהה אחר או לשנות את פרמטרי החיפוש</p>
-                    <a href="javascript:history.back()" class="back-btn">חזור לחיפוש</a>
+        </select>
+        <span aria-live="polite"><span id="current-result">1</span> מתוך {{ assets|length }}</span>
+        <button id="next-result">הבא</button>
+    </nav>
+    {% endif %}
+    {% for key, asset in assets.items() %}
+    {% set estimate = estimates[key] %}
+    {% set measured = measurements.get(key) %}
+    <article class="result-card" data-asset-id="{{ key }}" {% if not loop.first %}hidden{% endif %}>
+        <header class="energy-heading">
+            <div>
+                <h2><bdi>{{ asset.data.name or key }}</bdi></h2>
+                <p>
+                    {% if asset.data.serialNumber %}<bdi>{{ asset.data.serialNumber }}</bdi> · {% endif %}
+                    {% if asset.data.modelName %}<bdi>{{ asset.data.modelName }}</bdi> · {% endif %}
+                    <bdi>{{ asset.basic_data.rackName or asset.basic_data.parentName or 'מיקום לא ידוע' }}</bdi>
+                </p>
+            </div>
+            {% if estimate %}<strong data-watts="{{ estimate.powerValue }}">אומדן DCIM · {{ estimate.powerValue }} ואט</strong>{% endif %}
+        </header>
+        {% if measured %}
+        <p class="energy-reading">הספק ממוצע במלאי השרתים <strong>{{ measured.watts }} ואט</strong>
+            · קובץ המלאי עודכן ב־<time datetime="{{ measured.updated }}" dir="ltr">{{ measured.updated[:16]|replace('T', ' ') }} UTC</time>
+        </p>
+        {% endif %}
+        {% if estimate %}
+        <div class="energy-details">
+            <div>
+                <h3>עלויות לפי תקופה</h3>
+                <div class="energy-table">
+                    <table>
+                        <thead><tr><th scope="col">תקופה</th><th scope="col">קוט״ש</th><th scope="col">חשמל בלבד</th><th scope="col">כולל נלווים</th></tr></thead>
+                        <tbody>
+                        {% for label in estimate.labels %}
+                            <tr>
+                                <th scope="row">{{ label }}</th>
+                                <td>{{ '%.2f'|format(estimate.energyKwh[loop.index0]) }}</td>
+                                <td>{{ '%.2f'|format(estimate.basicCosts[loop.index0]) }} ₪</td>
+                                <td>{{ '%.2f'|format(estimate.totalCosts[loop.index0]) }} ₪</td>
+                            </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <p>לפי הספק קבוע של {{ estimate.powerValue }} ואט, תעריף {{ estimate.tariff }} ₪ לקוט״ש ומכפיל נלווים {{ estimate.overhead }}.</p>
+            </div>
+            <div>
+                <div class="chart-controls" role="group" aria-label="תצוגת הגרף">
+                    {% for type, caption in [('bar', 'עמודות'), ('line', 'קו'), ('pie', 'חלוקה שנתית')] %}
+                    <button type="button" class="chart-type-btn" data-type="{{ type }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ caption }}</button>
+                    {% endfor %}
+                </div>
+                <div class="energy-chart">
+                    <canvas id="powerChart_{{ key }}" data-estimate='{{ estimate|tojson }}' aria-hidden="true"></canvas>
                 </div>
             </div>
+        </div>
+        {% else %}
+        <p class="energy-reading">אין אומדן הספק תקין לנכס זה ב־DCIM.</p>
         {% endif %}
-    </div>
-
-    <div class="results-navigation">
-        <div class="navigation-buttons">
-            <button id="prev-result" class="nav-btn" disabled title="הקודם">
-                <span class="arrow">&#10095;</span>
-            </button>
-        </div>
-        
-        <div class="results-counter">
-            <span id="current-result">1</span> מתוך <span id="total-results">{{ assets|length }}</span>
-        </div>
-        
-        <div class="navigation-buttons">
-            <button id="next-result" class="nav-btn" title="הבא">
-                <span class="arrow">&#10094;</span>
-            </button>
-        </div>
-    </div>
-</div>
-
+    </article>
+    {% endfor %}
+    {% else %}
+    <p>לא נמצאו נכסים התואמים לחיפוש.</p>
+    {% endif %}
+</section>
 <script type="module" src="{{ url_for('static', filename='js/features/power-consumer/results-manager.js') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/features/power-consumer/charts-manager.js') }}"></script>
 {% endblock %}

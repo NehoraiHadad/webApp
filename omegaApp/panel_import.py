@@ -1,12 +1,13 @@
 """Stage an IT Advisor inventory read before merging the verified snapshot."""
 
-import re
-from datetime import datetime, timezone
+import json
+from datetime import UTC, datetime
 
 from flask import current_app
 from werkzeug.exceptions import Conflict
 
 from .modules.dcim_client import DCIMClient
+from .panel_ports import comparable, panel_destination
 
 
 def panel_record(item, details):
@@ -15,10 +16,10 @@ def panel_record(item, details):
         or details.get("type", "patch-panel") != "patch-panel"
     ):
         raise ValueError("Unexpected asset type in patch-panel search")
-    name = item.get("name") or details.get("name")
+    name = details.get("name") or item.get("name")
     if not isinstance(name, str):
         raise ValueError("Panel detail is missing its name")
-    raw = item.get("location") or details.get("location") or ""
+    raw = details.get("location") or item.get("location") or ""
     if not isinstance(raw, str):
         raise ValueError("Unexpected panel location")
     location = raw.split("/")
@@ -59,10 +60,7 @@ def panel_record(item, details):
             ),
             "",
         )
-    dest = prop("destination")
-    if not dest:
-        parts = re.split(r"\s+to\s+", name, maxsplit=1, flags=re.I)
-        dest = parts[1] if len(parts) > 1 else ""
+    dest = panel_destination(prop("destination"), name)
     capacity = prop(current_app.config.get("DCIM_PANEL_CAPACITY_PROPERTY"))
     return {
         "dcim_id": item["id"],
@@ -83,6 +81,40 @@ def panel_record(item, details):
     }
 
 
+def overlay_pending(db, columns):
+    """Keep queued fields local without hiding newer remote status or topology."""
+    queued = db.execute(
+        """SELECT stage.*, sync.changes, sync.expected
+           FROM temp.panel_stage AS stage JOIN panel_sync AS sync
+           ON sync.panel_id=stage.dcim_id"""
+    ).fetchall()
+    for row in queued:
+        changes = json.loads(row["changes"])
+        expected = json.loads(row["expected"])
+        fields = [key for key in columns if key != "dcim_id" and key in changes]
+        if not fields:
+            continue
+        if any(
+            comparable(key, row[key])
+            not in (
+                comparable(key, changes.get(key, previous)),
+                comparable(key, previous),
+            )
+            for key, previous in expected.items()
+            if key in columns
+        ):
+            db.execute(
+                """UPDATE panel_sync SET state='conflict', last_error='remote_value_changed'
+                   WHERE panel_id=?""",
+                (row["dcim_id"],),
+            )
+        assignments = ",".join(f"{key}=?" for key in fields)
+        db.execute(
+            f"UPDATE temp.panel_stage SET {assignments} WHERE dcim_id=?",
+            (*[changes[key] for key in fields], row["dcim_id"]),
+        )
+
+
 def import_panels(db):
     client = DCIMClient()
     scope = current_app.config.get("DCIM_INVENTORY_SCOPE") or ""
@@ -91,6 +123,7 @@ def import_panels(db):
     ).fetchone()[0]
     db.execute("DROP TABLE IF EXISTS temp.panel_stage")
     db.execute("CREATE TEMP TABLE panel_stage AS SELECT * FROM panels WHERE 0")
+    db.execute("CREATE UNIQUE INDEX temp.idx_panel_stage ON panel_stage(dcim_id)")
     count, seen, expected = 0, 0, None
     all_pages_report_total = True
     types_verified = True
@@ -128,7 +161,7 @@ def import_panels(db):
     )
     # A full-scope assertion describes visibility of the configured service account.
     # Changes to the account, filters or scope require a fresh baseline.
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with db:
         db.execute("BEGIN IMMEDIATE")
         if (
@@ -139,11 +172,15 @@ def import_panels(db):
         if confirmed:
             db.execute(
                 """UPDATE panels SET inventory_missing=1
-                          WHERE inventory_scope=? AND dcim_id NOT IN (SELECT dcim_id FROM temp.panel_stage)
-                          AND dcim_id NOT IN (SELECT panel_id FROM panel_sync)""",
+                          WHERE inventory_scope=? AND dcim_id NOT IN (SELECT dcim_id FROM temp.panel_stage)""",
                 (scope,),
             )
+            db.execute(
+                """UPDATE panel_sync SET state='conflict', last_error='asset_missing'
+                   WHERE panel_id IN (SELECT dcim_id FROM panels WHERE inventory_missing=1)"""
+            )
         if count:
+            overlay_pending(db, columns)
             metadata = ("last_seen_at", "inventory_missing", "inventory_scope")
             names = columns + list(metadata)
             # Outbox changes always take precedence over a delayed external read.
@@ -151,13 +188,7 @@ def import_panels(db):
                 f"""INSERT INTO panels ({",".join(names)}) SELECT {",".join(columns)},?,0,?
                           FROM temp.panel_stage WHERE 1 ON CONFLICT(dcim_id) DO UPDATE SET
                           {",".join(f"{key}=excluded.{key}" for key in names if key != "dcim_id")},
-                          date_updated=CURRENT_TIMESTAMP WHERE panels.dcim_id NOT IN (SELECT panel_id FROM panel_sync)""",
-                (now, scope or None),
-            )
-            db.execute(
-                """UPDATE panels SET inventory_missing=0,last_seen_at=?,inventory_scope=?
-                          WHERE dcim_id IN (SELECT panel_id FROM panel_sync)
-                          AND dcim_id IN (SELECT dcim_id FROM temp.panel_stage)""",
+                          date_updated=CURRENT_TIMESTAMP""",
                 (now, scope or None),
             )
         db.execute(

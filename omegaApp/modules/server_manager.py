@@ -1,16 +1,17 @@
+import requests
 from flask import (
     Blueprint,
+    current_app,
     flash,
     redirect,
     render_template,
     request,
     url_for,
-    current_app,
 )
-from typing import Dict, Optional, Tuple
+
+from ..logger_manager import LoggerManager
 from .dcim_client import DCIMClient
 from .inventory_fields import number
-from ..logger_manager import LoggerManager
 
 logger = LoggerManager().get_logger()
 bp = Blueprint("server_manager", __name__, url_prefix="/servers")
@@ -79,7 +80,7 @@ class ServerManager:
 
     def search_servers(
         self, query: str, search_type: str = "server", include_power_data: bool = True
-    ) -> Tuple[Optional[str], Optional[Dict]]:
+    ) -> tuple[str | None, dict | None]:
         """
         Search for servers based on query and optionally include power consumption data
         :param query: Search query (name, serial number, etc.)
@@ -112,19 +113,15 @@ class ServerManager:
                 results[asset_id] = {"basic_data": basic, "data": detail}
                 if include_power_data:
                     results[asset_id]["power_consumer"] = extract_power(detail)
-            return (
-                (None, results)
-                if results
-                else (f"לא נמצאו {search_type}ים התואמים לחיפוש", None)
-            )
+            return None, results
 
-        except Exception as e:
-            logger.error(f"Error in search_servers: {str(e)}")
-            return f"אירעה שגיאה בחיפוש ה{search_type}ים", None
+        except (ValueError, KeyError, TypeError, requests.RequestException) as e:
+            logger.warning("Inventory search failed (%s)", type(e).__name__)
+            return "אירעה שגיאה בחיפוש במלאי", None
 
     def _mock_search_servers(
         self, query: str, search_type: str = "server"
-    ) -> Tuple[Optional[str], Optional[Dict]]:
+    ) -> tuple[str | None, dict | None]:
         """Search in mock data for development environment"""
         filtered_servers = {}
         query = query.lower()
@@ -163,10 +160,6 @@ class ServerManager:
                     },
                 }
 
-        if not filtered_servers:
-            logger.info(f"No {search_type}s found matching query")
-            return f"לא נמצאו {search_type}ים התואמים לחיפוש", None
-
         logger.info(f"Found {len(filtered_servers)} matching {search_type}s")
         return None, filtered_servers
 
@@ -188,11 +181,11 @@ server_manager = ServerManager()
 @bp.route("/search", methods=["POST"])
 def search():
     """Handle server search requests"""
-    query = request.form.get("query", "")
-    search_type = request.form.get(
-        "type", "server"
-    )  # Get search type from form, default to 'server'
-    logger.info(f"Received search request with query: {query}, type: {search_type}")
+    query = request.form.get("query", "").strip()
+    search_type = request.form.get("type", "server")
+    if search_type not in {"server", "rack"}:
+        flash("יש לבחור שרת או מסד")
+        return redirect(url_for("index"))
 
     if not query:
         flash("נא להזין ערך לחיפוש")

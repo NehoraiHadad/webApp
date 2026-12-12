@@ -1,40 +1,78 @@
 {% extends 'base.html' %}
+{% block title %}אוטומציות | אומגה{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/features/automation/automations.css') }}">
+<script type="module" src="{{ url_for('static', filename='js/automations/automations.js') }}"></script>
+{% endblock %}
 
 {% block content %}
-<!-- <link rel="stylesheet" href="{{url_for('static', filename = 'automations.css')}}"> -->
-
-<div class="container">
-    <h1>לחיים קלים 🥂</h1>
-    <div class="cards">
-        {% for card in cards %}
-        <button type="button" class="card" data-id="{{card.id}}">
-            <h2 class="card-title">{{card.name}}</h2>
-            <p>{{card.description}}</p>
-        </button>
-        {%endfor%}
-
-        <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="automation-title">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h2 class="modal-title" id="automation-title"></h2>
-                    <button type="button" class="modal-close" aria-label="סגירה">&times;</button>
-                </div>
-                <div id="modal-body">
-                    <form id="modal-form">
-                    </form>
-                </div>
-            </div>
+<div class="operations">
+    <div class="operations-heading">
+        <h1>אוטומציות</h1>
+        <div class="tools">
+            {% for card in cards if card.id in (2, 3) %}
+            {% if card.id != 3 or allowed('chat.use') %}
+            <button type="button" data-id="{{ card.id }}" title="{{ card.description }}">
+                {{ card.name }}
+            </button>
+            {% endif %}
+            {% endfor %}
         </div>
     </div>
 
-    <div class="spinner hidden"></div>
-    <div id="loadingMessage"></div>
-    <div id="automation-circles-container"></div>
+    <div class="cards">
+        {% for card in cards if card.id in (1, 'dell') %}
+        <button type="button" class="card" data-id="{{ card.id }}">
+            <span class="server-icon" aria-hidden="true">
+                <svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor"
+                     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    {% if card.id == 1 %}
+                    <rect x="3" y="4" width="26" height="24" rx="3"/>
+                    <path d="M9 9v14m7-14v14m7-14v14M8 19h2m5 0h2m5 0h2"/>
+                    {% else %}
+                    <rect x="2" y="5" width="28" height="9" rx="2"/>
+                    <rect x="2" y="18" width="28" height="9" rx="2"/>
+                    <path d="M7 9.5h6m10 0h2M7 22.5h6m10 0h2"/>
+                    {% endif %}
+                </svg>
+            </span>
+            <span>
+                <strong class="card-title">{{ 'שרתי Cisco' if card.id == 1 else card.name }}</strong>
+                <span class="card-text">{{ 'איתור ושדרוג קושחה דרך UCS Central' if card.id == 1 else 'מלאי ושדרוג קושחה דרך iDRAC' }}</span>
+            </span>
+            <span class="card-arrow" aria-hidden="true">←</span>
+        </button>
+        {% endfor %}
+    </div>
 
-    <script type="module" src="{{url_for('static', filename = 'js/automations/automations.js')}}"></script>
-    <script type="module" src="{{url_for('static', filename = 'js/automations/services/ServerService.js')}}"></script>
-    <script type="module" src="{{url_for('static', filename = 'js/automations/ui/AutomationUI.js')}}"></script>
-    <script type="module" src="{{url_for('static', filename = 'js/automations/automations.js')}}"></script>
-    <link rel="stylesheet" href="{{url_for('static', filename = 'css/features/automation/automations.css')}}">
+    <section id="upgrade-tracker" aria-labelledby="tracker-title">
+        <div class="tracker-toolbar">
+            <h2 id="tracker-title">מעקב שדרוגים</h2>
+            <label>מצב
+                <select id="job-filter">
+                    <option value="all">הכול</option>
+                    <option value="active">בתהליך</option>
+                    <option value="attention">דורש טיפול</option>
+                    <option value="completed">הושלם</option>
+                    <option value="stopped">נעצר</option>
+                </select>
+            </label>
+            <button type="button" id="job-refresh">רענון</button>
+        </div>
+        <p id="tracker-message" role="status">טוען שדרוגים…</p>
+        <div class="job-grid job-columns" aria-hidden="true" hidden>
+            <span>שרת ומספר סידורי</span><span>חבילת יעד</span><span>מצב השדרוג</span>
+            <span>עדכון DCIM</span><span>מועד יצירה</span>
+        </div>
+        <div id="job-list"></div>
+    </section>
+
+    <dialog id="modal" aria-labelledby="automation-title">
+        <div class="operation-heading">
+            <h2 id="automation-title"></h2>
+            <button type="button" class="modal-close" aria-label="סגירה">×</button>
+        </div>
+        <form id="modal-form"></form>
+    </dialog>
 </div>
 {% endblock %}

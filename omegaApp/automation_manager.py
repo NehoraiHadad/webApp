@@ -14,10 +14,18 @@ from werkzeug.exceptions import Conflict, NotFound
 
 from .automation_journal import record_event
 from .db import get_db
-from .worker_status import heartbeat
-from .modules.ucs_plan import ReviewRequired, build_plan, fingerprint
+from .firmware_sync import describe_sync, process_due_sync
+from .modules import dell_update
+from .modules.firmware import ReviewRequired, approval_fingerprint, provider_for
+from .modules.ucs_plan import build_plan
 from .modules.update_firmware_server import inventory_handle
-from .security import allowed, integration_write_allowed, require_integration_write
+from .security import (
+    allowed,
+    integration_write_allowed,
+    permissions_for,
+    require_integration_write,
+)
+from .worker_status import heartbeat
 
 EDITABLE = {"draft", "pending", "review_required"}
 
@@ -33,6 +41,7 @@ def owned_job(db, job):
 
 def allowed_actions(row):
     actions = ["events"]
+    provider = provider_for(row["automation_type"])
     if allowed("automation.prepare"):
         actions.append("untrack")
     if row["status"] in EDITABLE:
@@ -42,7 +51,7 @@ def allowed_actions(row):
             row["plan_fingerprint"]
             and (row["plan_expires_at"] or 0) > time.time()
             and allowed("automation.execute")
-            and integration_write_allowed("ucs")
+            and integration_write_allowed(provider)
         ):
             actions.append("start")
     if row["status"] in EDITABLE | {"queued", "running"} and allowed(
@@ -51,6 +60,7 @@ def allowed_actions(row):
         actions.append("stop")
     if (
         row["status"] == "running"
+        and provider == "ucs"
         and row["phase"] == "awaiting_ack"
         and not row["maintenance_ack_by"]
         and allowed("automation.execute")
@@ -62,6 +72,14 @@ def allowed_actions(row):
 
 def serialize_job(row):
     data = dict(row)
+    data["provider"] = provider_for(row["automation_type"])
+    data["dcim_sync"] = None
+    if row["status"] == "completed":
+        data["dcim_sync"] = describe_sync(
+            data.get("sync_status"), data.get("sync_attempts"), data.get("sync_asset")
+        )
+    for key in ("sync_status", "sync_attempts", "sync_asset"):
+        data.pop(key, None)
     data["plan"] = json.loads(data.pop("plan_json") or "null")
     if row["phase"] == "awaiting_ack":
         data["wait_event"] = (
@@ -72,7 +90,7 @@ def serialize_job(row):
             )
             .fetchone()[0]
         )
-    data["write_enabled"] = integration_write_allowed("ucs")
+    data["write_enabled"] = integration_write_allowed(data["provider"])
     data["allowed_actions"] = allowed_actions(row)
     return data
 
@@ -87,25 +105,40 @@ class AutomationManager:
         self.automation_types[name] = implementation
 
     def prepare_automation(self, automation_type, params, *, instance_id=None):
-        if automation_type not in self.automation_types:
-            raise ValueError("Unknown automation type")
         if not isinstance(params, dict):
-            raise ValueError("Missing automation parameters")
+            raise TypeError("Missing automation parameters")
+        provider = params.get("provider", provider_for(automation_type))
+        if automation_type == "server_upgrade" and provider == "dell":
+            automation_type = "dell_upgrade"
         if (
-            automation_type == "server_upgrade"
-            and params.get("provider", "ucs") != "ucs"
+            not isinstance(automation_type, str)
+            or automation_type not in self.automation_types
         ):
-            raise ValueError("This firmware workflow accepts only Cisco UCS servers")
+            raise ValueError("Unknown automation type")
+        if provider != provider_for(automation_type):
+            raise ValueError("Mismatched firmware provider")
         version = params.get("firmware_version") or params.get("data")
         fields = [params.get("server_name"), params.get("serial_number"), version]
         if not all(isinstance(v, str) and v.strip() for v in fields):
             raise ValueError(
                 "Server name, serial number and firmware version are required"
             )
-        fields = [value.strip() for value in fields]
+        name, serial, version = (value.strip() for value in fields)
         direct = params.get("force_direct_upgrade", False)
         if not isinstance(direct, bool):
-            raise ValueError("force_direct_upgrade must be boolean")
+            raise TypeError("force_direct_upgrade must be boolean")
+        intermediate = params.get("intermediate_version")
+        if intermediate is not None and not isinstance(intermediate, str):
+            raise ValueError("Invalid intermediate version")
+        if provider == "dell":
+            inventory = current_app.extensions["dell_inventory"]
+            target = inventory.by_tag.get(serial.lower())
+            if not inventory.configured or target is None or direct or intermediate:
+                raise ValueError("Invalid Dell update target or options")
+            if version not in {item["name"] for item in dell_update.list_packages()}:
+                raise ValueError("Unknown Dell package")
+            # Never let an unverified label obscure the actual iDRAC destination.
+            name, serial = target.alias, target.service_tag
         job = (
             str(uuid.UUID(instance_id))
             if instance_id is not None
@@ -121,17 +154,15 @@ class AutomationManager:
                 (
                     job,
                     g.username,
-                    *fields,
+                    name,
+                    serial,
+                    version,
                     automation_type,
                     direct,
-                    params.get("intermediate_version"),
+                    intermediate,
                 ),
             )
-        return dict(
-            db.execute(
-                "SELECT * FROM automations WHERE instance_id=?", (job,)
-            ).fetchone()
-        )
+        return {**owned_job(db, job), "provider": provider}
 
     def preview(self, job):
         db = get_db()
@@ -139,19 +170,25 @@ class AutomationManager:
         if row["status"] not in EDITABLE:
             raise Conflict("Only an unapproved job can be previewed")
         plan, status, message = None, "draft", "Review the observed upgrade plan"
+        provider = provider_for(row["automation_type"])
         try:
-            with inventory_handle() as handle:
-                plan = build_plan(handle, row)
+            if provider == "dell":
+                plan = dell_update.build_plan(row)
+            else:
+                with inventory_handle() as handle:
+                    plan = build_plan(handle, row)
         except ReviewRequired as exc:
             plan, status, message = exc.observations, "review_required", str(exc)
-        except Exception:
-            current_app.logger.warning("UCS preview inventory unavailable for %s", job)
+        except Exception:  # noqa: BLE001 - vendor SDK failures must invalidate any old preview
+            current_app.logger.warning(
+                "%s preview inventory unavailable for %s", provider, job
+            )
             status, message = (
                 "review_required",
-                "Unable to verify inventory with UCS Central",
+                f"Unable to verify inventory with {provider.upper()}",
             )
         expires = int(time.time()) + int(
-            current_app.config.get("UCS_PLAN_TTL_SECONDS", 900)
+            current_app.config.get(f"{provider.upper()}_PLAN_TTL_SECONDS", 900)
         )
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -162,7 +199,7 @@ class AutomationManager:
                     status=?,message=?,approved_by=NULL WHERE instance_id=?""",
                 (
                     json.dumps(plan) if plan else None,
-                    fingerprint({"plan": plan, "job": job, "expires": expires})
+                    approval_fingerprint(job, plan, expires)
                     if status == "draft" and plan
                     else None,
                     expires if status == "draft" and plan else None,
@@ -179,7 +216,7 @@ class AutomationManager:
         with db:
             db.execute("BEGIN IMMEDIATE")
             row = owned_job(db, job)
-            require_integration_write("ucs")
+            require_integration_write(provider_for(row["automation_type"]))
             latest = db.execute(
                 "SELECT MAX(id) FROM automation_events WHERE instance_id=? AND phase='awaiting_ack'",
                 (job,),
@@ -213,7 +250,7 @@ class AutomationManager:
             row = owned_job(db, job)
             status = row["status"]
             if operation == "start":
-                require_integration_write("ucs")
+                require_integration_write(provider_for(row["automation_type"]))
                 if (
                     row["automation_type"] != kind
                     or "start" not in allowed_actions(row)
@@ -260,16 +297,21 @@ class AutomationManager:
             ).fetchone()
             if job is None:
                 return False
+            provider = provider_for(job["automation_type"])
+            account = current_app.config["ACCOUNTS"].get(job["approved_by"])
             if (
-                not integration_write_allowed("ucs")
-                or not job["approved_by"]
+                job["automation_type"] not in self.automation_types
+                or not integration_write_allowed(provider)
+                or not account
+                or job["approved_by"] != job["user_id"]
+                or "automation.execute" not in permissions_for(account)
                 or not job["plan_json"]
                 or not job["plan_fingerprint"]
                 or (job["plan_expires_at"] or 0) <= time.time()
             ):
-                message = "A fresh approved plan and UCS write access are required"
+                message = f"A fresh approved plan and {provider.upper()} write access are required"
                 db.execute(
-                    "UPDATE automations SET status='review_required',message=?,plan_fingerprint=NULL WHERE instance_id=?",
+                    "UPDATE automations SET status='review_required',message=?,plan_fingerprint=NULL,approved_by=NULL WHERE instance_id=?",
                     (message, job["instance_id"]),
                 )
                 record_event(db, job["instance_id"], "review_required", message)
@@ -320,17 +362,18 @@ def worker(once):
                     db,
                     row["instance_id"],
                     "recovery_required",
-                    "Previous worker interrupted; inspect hardware and profile",
+                    "Previous worker interrupted; inspect hardware and pending changes",
                 )
             db.execute("""UPDATE automations SET status='recovery_required',
-                message='Verify hardware state and original template before resuming'
+                message='Verify hardware state and pending changes before resuming'
                 WHERE status IN ('running','stopping')""")
         while True:
             heartbeat("ucs")
+            synced = process_due_sync()
             processed = current_app.automationManager.run_next()
             if once:
                 return
-            if not processed:
+            if not processed and not synced:
                 time.sleep(1)
 
 

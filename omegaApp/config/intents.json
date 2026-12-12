@@ -6,7 +6,7 @@
     },
     {
       "name": "upgrade_server",
-      "description": "שדרוג שרת ספציפי - נדרש לציין את שם השרת"
+      "description": "חיפוש שרת או חבילות קושחה ב־Cisco UCS או ב־Dell iDRAC והכנת טיוטת שדרוג לאישור מפעיל"
     },
     {
       "name": "chat",

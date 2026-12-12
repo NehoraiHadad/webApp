@@ -1,11 +1,9 @@
-from typing import Dict, List
-from .dcim_client import DCIMClient
-from .dcim_analyzer import DCIMAnalyzer
-from ..logger_manager import LoggerManager
-from ..auth import transport
+
 import requests
 
-logger = LoggerManager().get_logger()
+from ..auth import transport
+from .dcim_analyzer import DCIMAnalyzer
+from .dcim_client import DCIMClient
 
 
 class DCIMManager:
@@ -23,18 +21,14 @@ class DCIMManager:
     def is_available(self):
         return bool(transport().base)
 
-    def analyze_server(self, server_data: Dict) -> Dict:
+    def analyze_server(self, server_data: dict) -> dict:
         """Analyze a single server against DCIM"""
         if not self.is_available():
             return {"status": "error", "error": "DCIM integration not available"}
 
-        try:
-            return self.analyzer.analyze_server(server_data)
-        except Exception as e:
-            logger.error(f"Error analyzing server in DCIM: {str(e)}")
-            return {"status": "error", "error": str(e)}
+        return self.analyzer.analyze_server(server_data)
 
-    def analyze_servers(self, servers_data: Dict[str, Dict]) -> Dict:
+    def analyze_servers(self, servers_data: dict[str, dict]) -> dict:
         """Analyze multiple servers against DCIM"""
         if not self.is_available():
             return {"status": "error", "error": "DCIM integration not available"}
@@ -50,18 +44,14 @@ class DCIMManager:
             "results": results,
         }
 
-    def update_server(self, server_data: Dict, fields_to_update: List[str]) -> Dict:
+    def update_server(self, server_data: dict, fields_to_update: list[str]) -> dict:
         """Update server data in DCIM"""
         if not self.is_available():
             return {"status": "error", "error": "DCIM integration not available"}
 
-        try:
-            return self.analyzer.update_dcim(server_data, fields_to_update)
-        except Exception as e:
-            logger.error(f"Error updating server in DCIM: {str(e)}")
-            return {"status": "error", "error": str(e)}
+        return self.analyzer.update_dcim(server_data, fields_to_update)
 
-    def update_servers(self, updates: Dict[str, Dict]) -> Dict:
+    def update_servers(self, updates: dict[str, dict]) -> dict:
         """Update multiple servers in DCIM"""
         if not self.is_available():
             return {"status": "error", "error": "DCIM integration not available"}

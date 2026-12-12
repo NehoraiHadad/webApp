@@ -1,19 +1,11 @@
 """Read-only, deterministic planning for a single UCS service profile."""
 
-import hashlib
-import json
 import re
 from datetime import date
 
 from flask import current_app
 
-
-class ReviewRequired(ValueError):
-    """Hardware facts or local compatibility policy need operator review."""
-
-    def __init__(self, message, observations=None):
-        super().__init__(message)
-        self.observations = observations
+from .firmware import ReviewRequired
 
 
 def server_matches(handle, criteria, query):
@@ -38,11 +30,6 @@ def get_firmware_version(handle, server_dn):
     if len(rows) > 1:
         raise ReviewRequired("Multiple firmware status records for this server")
     return getattr(rows[0], "package_version", None) if rows else None
-
-
-def fingerprint(plan):
-    encoded = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def required(obj, field):

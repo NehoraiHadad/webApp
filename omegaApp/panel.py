@@ -13,9 +13,7 @@ from flask import (
 )
 from werkzeug.exceptions import abort
 
-from omegaApp.automations import translation_manager
 from omegaApp.db import get_db
-from omegaApp.logger_manager import LoggerManager
 from omegaApp.modules.panel_networkX import (
     ClassificationType,
     DataCenterMap,
@@ -41,7 +39,6 @@ from .panel_statistics import panel_statistics
 
 bp = Blueprint("panels", __name__, url_prefix="/panels")
 
-logger = LoggerManager().get_logger()
 
 EDITABLE_FIELDS = (
     "name",
@@ -54,7 +51,8 @@ EDITABLE_FIELDS = (
 
 
 def panel_revision(row):
-    values = [row[field] for field in EDITABLE_FIELDS]
+    fields = (*EDITABLE_FIELDS, "room", "rack", "u", "capacity", "inventory_missing")
+    values = [row[field] for field in fields]
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
@@ -86,8 +84,11 @@ def get_panels():
             clauses.append(column + "=?")
             params.append(body[key])
     if needle := body["filterTextInput"]:
-        clauses.append("(room=? OR rack=? OR name LIKE ?)")
-        params.extend([needle, needle, f"%{needle}%"])
+        clauses.append(
+            """(dcim_id=? OR instr(lower(room),lower(?))>0
+               OR instr(lower(rack),lower(?))>0 OR instr(lower(name),lower(?))>0)"""
+        )
+        params.extend([needle] * 4)
     query = """SELECT panels.*,panel_sync.state AS sync_state,panel_sync.last_error AS sync_error
                FROM panels LEFT JOIN panel_sync ON panel_sync.panel_id=panels.dcim_id"""
     if clauses:
@@ -129,7 +130,7 @@ def edit(id):
     ):
         abort(400, "Invalid panel fields")
     for field in ("classification", "interface"):
-        if field in changes and changes[field]:
+        if changes.get(field):
             value = changes[field].upper()
             valid = (
                 ("RED", "BLACK", "RED+BLACK", "BLACK+RED")
@@ -145,6 +146,8 @@ def edit(id):
     with db:
         db.execute("BEGIN IMMEDIATE")
         row = get_panel(id)
+        if row["inventory_missing"]:
+            abort(409, "הפאנל חסר במלאי האחרון. יש לרענן את המלאי לפני עריכה")
         if data.get("revision") is not None and panel_revision(row) != data["revision"]:
             abort(409, "הפאנל השתנה. יש לפתוח אותו מחדש לפני השמירה")
         changes = {
@@ -294,6 +297,8 @@ def find_routes():
         abort(400, str(error))
 
     query = """SELECT * FROM panels WHERE inventory_missing=0 AND room IS NOT NULL AND rack IS NOT NULL AND lower(status) IN ('true', '1')
+               AND NOT EXISTS (SELECT 1 FROM panel_sync WHERE panel_id=dcim_id
+                               AND state IN ('conflict','terminal'))
                AND (upper(interface) = ? OR upper(interface) LIKE ?)"""
     params = [interface.value, interface.value + "-%"]
     if selection:
@@ -350,65 +355,39 @@ def find_routes():
     return jsonify(results)
 
 
-@bp.route("/api/rooms", methods=["GET"])
+def room_labels():
+    """Keep each application instance's configured room labels independent."""
+    labels = {}
+    for pair in (current_app.config.get("ROOM_NAMES") or "").split(","):
+        room, _, name = pair.partition(":")
+        if room.strip() and name.strip():
+            labels[room.strip().casefold()] = name.strip()
+    return labels
+
+
+@bp.get("/api/rooms")
 def get_rooms():
-    try:
-        logger.info("Fetching rooms from database...")
-        # הוספת תנאי לסינון חדרי טסט
-        query = """
-            SELECT DISTINCT room 
-            FROM panels 
-            WHERE room IS NOT NULL 
-              AND LOWER(room) != 'test'  
-              AND room NOT LIKE '%test%' 
-            ORDER BY room
-        """
-        db = get_db()
-        rooms = db.execute(query).fetchall()
-
-        if not rooms:
-            logger.warning("No rooms found in database")
-            return jsonify([])
-
-        rooms = [row["room"] for row in rooms]
-        logger.info(f"Found {len(rooms)} rooms: {rooms}")
-
-        try:
-            # ניסיון להשתמש בתרגומים
-            translated_rooms = []
-            for room in rooms:
-                translation = translation_manager.get_translation(room)
-                translated_rooms.append({"value": room, "label": translation})
-            return jsonify(translated_rooms)
-
-        except Exception as translation_error:
-            logger.error(f"Translation error: {translation_error}")
-            # במקרה של שגיאה בתרגום, החזרת השמות המקוריים
-            return jsonify([{"value": room, "label": room} for room in rooms])
-
-    except Exception as e:
-        logger.error(f"Error fetching rooms: {str(e)}", exc_info=True)
-        return jsonify({"error": "שגיאה בטעינת רשימת החדרים"}), 500
+    rooms = get_db().execute(
+        """SELECT DISTINCT room FROM panels
+           WHERE room IS NOT NULL AND trim(room)!='' AND room NOT LIKE '%test%'
+             AND inventory_missing=0 ORDER BY room"""
+    )
+    labels = room_labels()
+    return jsonify([
+        {"value": room, "label": labels.get(room.casefold(), room)}
+        for (room,) in rooms
+    ])
 
 
-@bp.route("/api/rooms/refresh-translations", methods=["POST"])
+@bp.post("/api/rooms/refresh-translations")
 def refresh_translations():
-    try:
-        query = "SELECT DISTINCT room FROM panels WHERE room IS NOT NULL"
-        db = get_db()
-        rooms = db.execute(query).fetchall()
-        rooms = [row["room"] for row in rooms]
-
-        # שימוש במתודה החדשה
-        translation_manager.refresh_translations()
-        translation_manager.initialize_translations(rooms)
-
-        return jsonify({"status": "success", "message": "התרגומים עודכנו בהצלחה"})
-    except Exception as e:
-        logger.error(f"Error refreshing translations: {str(e)}")
-        return jsonify({"error": "שגיאה בעדכון התרגומים"}), 500
+    return jsonify(status="success", message="התרגומים עודכנו בהצלחה", labels=room_labels())
 
 
 @bp.route("/get_panel_statistics", methods=["GET"])
 def get_panel_statistics():
-    return jsonify(panel_statistics(get_db()))
+    db = get_db()
+    # All breakdowns must describe the same snapshot, even during an import.
+    with db:
+        db.execute("BEGIN")
+        return jsonify(panel_statistics(db))

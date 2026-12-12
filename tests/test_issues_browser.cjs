@@ -4,6 +4,7 @@ module.exports = async function checkIssueEditor(page) {
     await page.getByRole('button', { name: 'תקלה חדשה' }).click();
     const form = page.locator('#issue-form');
     await form.locator('[name=server_name]').fill('browser-issue-node');
+    await form.locator('[name=serial_number]').fill('LAB-171');
     await form.locator('[name=location]').fill('room 8');
     await form.locator('[name=description]').fill('Test local report');
     await Promise.all([
@@ -22,5 +23,22 @@ module.exports = async function checkIssueEditor(page) {
     ]);
     assert.equal(response.status(), 200);
     await modal.locator('#view-issue-details').getByText('Operational note', {exact:true}).waitFor({state:'visible'});
+    await modal.locator('.server-context h4').filter({hasText:'תקלות פתוחות בשרת · 1'}).waitFor();
+    assert.equal(await modal.getByText('פתיחה במלאי').getAttribute('href'), '/dashboard?serial=LAB-171');
     await modal.locator('.modal-close').click();
+    const search = page.locator('#issue-search');
+    await search.fill('missing-ticket');
+    await card.waitFor({state:'hidden'});
+    await search.fill('lab-171');
+    await card.waitFor({state:'visible'});
+    await page.locator('[data-view=table]').click();
+    await page.locator('#issues-table tr .priority-select').selectOption('high');
+    await page.locator('#issues-table .priority-high').waitFor();
+    await page.locator('[data-view=cards]').click();
+    await card.locator('.issue-card-priority.high').waitFor();
+    await page.goto(new URL('/issues/?serial=LAB-171&create=1', page.url()).href, {waitUntil:'networkidle'});
+    assert.equal(await form.locator('[name=serial_number]').inputValue(), 'LAB-171');
+    await page.keyboard.press('Escape');
+    await form.waitFor({state:'hidden'});
+    await card.waitFor({state:'visible'});
 };

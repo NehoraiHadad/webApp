@@ -10,8 +10,8 @@ from flask import current_app
 from flask.cli import with_appcontext
 
 from ..db import get_db
-from ..worker_status import heartbeat
 from ..security import integration_write_allowed, permissions_for
+from ..worker_status import heartbeat
 
 ACTIVE = {"pending", "in_progress", "queued", "processing"}
 

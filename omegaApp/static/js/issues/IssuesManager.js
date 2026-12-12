@@ -1,148 +1,130 @@
+import { renderServerContext } from '../core/server-context.js';
 import { appUrl, fetchJson } from '../core/http.js';
 import { showNotification } from '../core/notifications.js';
 
 export class IssuesManager {
     constructor() {
         
-        // Initialize DOM elements
-        this.initializeElements();
-        const settings = document.querySelector('.issues-container').dataset;
-        this.canEdit = settings.canEdit === 'true';
-        this.canCreateJira = settings.canCreateJira === 'true';
-        this.jiraOwnsPriority = settings.priorityOwner === 'jira';
-        
-        // Setup event listeners
-        this.setupEventListeners();
-        
-        // Load initial data
-        this.loadIssues();
-        
-        // Add JIRA sync interval
-        document.getElementById('sync-jira')?.addEventListener('click', () => this.syncJiraIssues());
-        
-    }
-
-    initializeElements() {
-        
-        this.issuesTable = document.getElementById('issues-table');
-        
-        this.issueForm = document.getElementById('issue-form');
-        
-        this.filterStatus = document.getElementById('filter-status');
-        
-        this.cardsView = document.getElementById('cards-view');
-        
-        this.tableView = document.getElementById('table-view');
-        
-        this.viewButtons = document.querySelectorAll('.view-btn');
-        
-        this.modal = document.getElementById('new-issue-modal');
-        
-        this.newIssueBtn = document.querySelector('.header-actions .btn-primary');
-        
-    }
-
-    setupEventListeners() {
-        
-        // Form submit
-        if (this.issueForm) {
-            this.issueForm.addEventListener('submit', (e) => this.handleIssueSubmit(e));
-            
-            // Cancel button
-            const cancelBtn = this.issueForm.querySelector('.btn-secondary');
-            if (cancelBtn) {
-                cancelBtn.addEventListener('click', () => this.closeModal());
+        const root = document.querySelector('.issues-container');
+        this.canEdit = root.dataset.canEdit === 'true';
+        this.canCreateJira = root.dataset.canCreateJira === 'true';
+        this.jiraOwnsPriority = root.dataset.priorityOwner === 'jira';
+        this.issues = [];
+        this.issuesTable = root.querySelector('#issues-table');
+        this.issueForm = root.querySelector('#issue-form');
+        this.filterStatus = root.querySelector('#filter-status');
+        this.priority = root.querySelector('#issue-priority');
+        this.search = root.querySelector('#issue-search');
+        this.attention = root.querySelector('#jira-attention');
+        this.count = root.querySelector('#issue-count');
+        this.cardsView = root.querySelector('#cards-view');
+        this.tableView = root.querySelector('#table-view');
+        this.viewButtons = root.querySelectorAll('.view-btn');
+        this.modal = root.querySelector('#new-issue-modal');
+        this.newIssueBtn = root.querySelector('.header-actions .btn-primary');
+        this.issueForm.addEventListener('submit', event => this.handleIssueSubmit(event));
+        this.issueForm.querySelector('.btn-secondary').onclick = () => this.closeModal();
+        this.modal.querySelector('.modal-close').onclick = () => this.closeModal();
+        this.modal.onclick = event => {
+            if (event.target === this.modal) this.closeModal();
+        };
+        this.newIssueBtn.onclick = () => this.openModal();
+        this.viewButtons.forEach(btn => btn.onclick = () => this.switchView(btn.dataset.view));
+        root.querySelector('#sync-jira')?.addEventListener('click', () => this.syncJiraIssues());
+        root.querySelector('#clear-issue-filters').onclick = () => this.clearFilters();
+        root.querySelector('.filters-section').oninput = event => {
+            if (event.target === this.search) this.exactSerial = '';
+            this.applyFilters();
+        };
+        root.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                event.target.closest('.modal')?.querySelector('.modal-close')?.click();
             }
+        });
+        const params = new URLSearchParams(location.search);
+        this.exactSerial = params.get('serial')?.trim() || '';
+        this.search.value = this.exactSerial;
+        this.switchView('cards');
+        this.loadIssues();
+        if (/^[1-9]\d*$/.test(params.get('issue'))) {
+            this.showIssueDetails(Number(params.get('issue')));
+        } else if (this.canEdit && params.get('create') === '1') {
+            this.openModal();
         }
-        
-        // Filter change
-        if (this.filterStatus) {
-            this.filterStatus.addEventListener('change', () => this.loadIssues());
-        }
-        
-        // View buttons
-        if (this.viewButtons.length) {
-            this.viewButtons.forEach(btn => {
-                btn.addEventListener('click', () => this.switchView(btn.dataset.view));
-            });
-        }
-        
-        // New issue button
-        if (this.newIssueBtn) {
-            this.newIssueBtn.addEventListener('click', () => {
-                this.openModal();
-            });
-        }
-        
-        // Modal close button
-        const modalClose = this.modal?.querySelector('.modal-close');
-        if (modalClose) {
-            modalClose.addEventListener('click', () => this.closeModal());
-        }
-        
-        // Modal background click
-        if (this.modal) {
-            this.modal.addEventListener('click', (e) => {
-                if (e.target === this.modal) this.closeModal();
-            });
-        }
-        
     }
 
     openModal() {
-        if (this.modal) {
-            this.modal.style.display = 'flex';
-            setTimeout(() => {
-                this.modal.classList.add('fade-in');
-                this.modal.classList.remove('fade-out');
-            }, 10);
-        }
+        if (!this.canEdit) return;
+        if (this.exactSerial) this.issueForm.elements.serial_number.value = this.exactSerial;
+        this.modal.style.display = 'flex';
+        this.modal.classList.add('fade-in');
+        this.issueForm.elements.server_name.focus();
     }
 
     closeModal() {
-        if (this.modal) {
-            this.modal.classList.add('fade-out');
-            this.modal.classList.remove('fade-in');
-            setTimeout(() => {
-                this.modal.style.display = 'none';
-            }, 300);
-        }
+        this.modal.style.display = 'none';
+        this.newIssueBtn.focus();
     }
 
     async loadIssues() {
+        this.pendingLoad?.abort();
+        this.pendingLoad = new AbortController();
         try {
-            const status = this.filterStatus?.value || 'open';
-            
-            const issues = await fetchJson(appUrl(`issues/list?status=${encodeURIComponent(status)}`));
-            if (!Array.isArray(issues)) {
-                console.error('Expected array of issues, got:', issues);
-                throw new Error('Invalid response format');
-            }
-            
-            this.renderIssues(issues.map(issueForDisplay));
+            const rows = await fetchJson(appUrl('issues/list?status=all'), {
+                signal: this.pendingLoad.signal
+            });
+            if (!Array.isArray(rows)) throw new Error('Invalid issue list');
+            this.issues = rows;
+            this.applyFilters();
         } catch (error) {
-            console.error('Error loading issues:', error);
-            showNotification('שגיאה בטעינת התקלות', 'error');
+            if (error.name !== 'AbortError') {
+                this.count.textContent = 'טעינת התקלות נכשלה';
+                showNotification('error', 'שגיאה בטעינת התקלות');
+            }
         }
+    }
+
+    clearFilters() {
+        this.exactSerial = '';
+        this.search.value = '';
+        this.filterStatus.value = 'all';
+        this.priority.value = '';
+        this.attention.checked = false;
+        this.applyFilters();
+    }
+
+    applyFilters() {
+        const query = this.search.value.trim().toLowerCase();
+        const status = this.filterStatus.value;
+        const matches = this.issues.filter(issue => {
+            if (status !== 'all' && issue.status !== status) return false;
+            if (this.priority.value && issue.priority !== this.priority.value) return false;
+            if (this.attention.checked && !['unknown', 'rejected'].includes(issue.jira_state)) return false;
+            if (this.exactSerial) return issue.serial_number?.trim().toLowerCase() === query;
+            return !query || [issue.server_name, issue.location, issue.serial_number, issue.id,
+                issue.ticket_number, issue.jira_task_id, issue.description, issue.created_by,
+                issue.resolution_notes].some(value => String(value ?? '').toLowerCase().includes(query));
+        });
+        this.count.textContent = matches.length ? 'תקלות · ' + matches.length : 'לא נמצאו תקלות';
+        this.filtered = matches.map(issueForDisplay);
+        this.renderCurrentView();
     }
 
     switchView(view) {
         this.viewButtons.forEach(btn => {
             btn.classList.toggle('active', btn.dataset.view === view);
+            btn.setAttribute('aria-pressed', String(btn.dataset.view === view));
         });
-
-        if (view === 'cards') {
-            this.cardsView.style.display = 'block';
-            this.tableView.style.display = 'none';
-        } else {
-            this.cardsView.style.display = 'none';
-            this.tableView.style.display = 'block';
-        }
+        this.view = view;
+        this.cardsView.style.display = view === 'cards' ? 'block' : 'none';
+        this.tableView.style.display = view === 'table' ? 'block' : 'none';
+        this.renderCurrentView();
     }
 
-    renderIssues(issues) {
-        this.renderTable(issues);
-        this.renderCards(issues);
+    renderCurrentView() {
+        if (!this.filtered) return;
+        if (this.view === 'table') this.renderTable(this.filtered);
+        else this.renderCards(this.filtered);
     }
 
     renderTable(issues) {
@@ -150,7 +132,7 @@ export class IssuesManager {
         
         this.issuesTable.innerHTML = issues.map(issue => `
             <tr class="clickable-row" onclick="if (!event.target.closest('select')) issuesManager.showIssueDetails(${issue.id})">
-                <td data-label="מזהה">${issue.id}</td>
+                <td data-label="מזהה"><button type="button" aria-label="פרטי תקלה ${issue.id}">#${issue.id}</button></td>
                 <td data-label="שם שרת">${issue.server_name}</td>
                 <td data-label="מיקום">${issue.location}</td>
                 <td data-label="טמפליט">${issue.template || ''}</td>
@@ -187,40 +169,16 @@ export class IssuesManager {
     }
 
     renderCards(issues) {
-        const containers = {
-            open: document.querySelector('.cards-container[data-status="open"]'),
-            in_progress: document.querySelector('.cards-container[data-status="in_progress"]'),
-            resolved: document.querySelector('.cards-container[data-status="resolved"]')
-        };
-
-        // Clear all containers
-        Object.values(containers).forEach(container => {
-            if (container) container.innerHTML = '';
-        });
-
-        // Initialize empty arrays for each status
-        const groupedIssues = {
-            open: [],
-            in_progress: [],
-            resolved: []
-        };
-
-        // Group issues by status
-        issues.forEach(issue => {
-            if (groupedIssues[issue.status]) {
-                groupedIssues[issue.status].push(issue);
-            }
-        });
-
-        // Render issues in their respective containers
-        Object.entries(groupedIssues).forEach(([status, statusIssues]) => {
-            const container = containers[status];
-            if (!container) return;
-
+        this.cardsView.querySelectorAll('.cards-container').forEach(container => {
+            const status = container.dataset.status;
+            const statusIssues = issues.filter(issue => issue.status === status);
+            const column = container.closest('.cards-column');
+            column.hidden = this.filterStatus.value !== 'all' && this.filterStatus.value !== status;
+            column.querySelector('h3').dataset.count = statusIssues.length;
             container.innerHTML = statusIssues.map(issue => `
-                <div class="issue-card" onclick="issuesManager.showIssueDetails(${issue.id})">
+                <article class="issue-card" onclick="issuesManager.showIssueDetails(${issue.id})">
                     <div class="issue-card-header">
-                        <h4 class="issue-card-title">${issue.server_name}</h4>
+                        <h4 class="issue-card-title"><button type="button">${issue.server_name}</button></h4>
                         <span class="issue-card-priority ${issue.priority}">
                             ${this.getPriorityLabel(issue.priority)}
                         </span>
@@ -239,7 +197,8 @@ export class IssuesManager {
                         </span>
                         ${issue.jira_task_id ? `<span class="jira-link">${issue.jira_task_id}</span>` : ''}
                     </div>
-                </div>
+                    ${issue.jira_state && !issue.jira_task_id ? `<p class="jira-state">${jiraStateText(issue)}</p>` : ''}
+                </article>
             `).join('');
         });
     }
@@ -255,7 +214,8 @@ export class IssuesManager {
 
     async showIssueDetails(issueId) {
         try {
-            const issue = issueForDisplay(await fetchJson(appUrl(`issues/${issueId}`)));
+            const raw = await fetchJson(appUrl(`issues/${issueId}`));
+            const issue = issueForDisplay(raw);
             const modalContent = `
                 <div class="modal-header">
                     <div class="modal-title-group">
@@ -277,7 +237,7 @@ export class IssuesManager {
                             </svg>
                             ערוך
                         </button>
-                        <span class="modal-close">&times;</span>
+                        <button type="button" class="modal-close" aria-label="סגירה">&times;</button>
                     </div>
                 </div>
                 <div class="modal-body">
@@ -389,6 +349,7 @@ export class IssuesManager {
                     </form>
 
                     <div id="view-issue-details">
+                        <div data-server-context></div>
                         <div class="details-grid">
                             <div class="detail-group">
                                 <h3>פרטי שרת</h3>
@@ -497,7 +458,11 @@ export class IssuesManager {
                 return;
             }
 
+            if (modal.style.display !== 'flex') this.previousFocus = document.activeElement;
             modalContentElement.innerHTML = modalContent;
+            renderServerContext(modal.querySelector('[data-server-context]'), raw.serial_number, {
+                source: 'issues', issueId: issue.id
+            });
             modalContentElement.querySelectorAll('[data-jira-workflow]').forEach(group => {
                 group.querySelector('button').onclick = () => this.loadWorkflow(issue.id, group);
             });
@@ -512,26 +477,15 @@ export class IssuesManager {
             modal.style.display = 'flex';
             modal.classList.add('fade-in');
             
-            // Add close button handler
             const closeBtn = modal.querySelector('.modal-close');
-            if (closeBtn) {
-                closeBtn.onclick = () => {
-                    modal.classList.remove('fade-in');
-                    modal.classList.add('fade-out');
-                    setTimeout(() => {
-                        modal.style.display = 'none';
-                        modal.classList.remove('fade-out');
-                    }, 300);
-                };
-            }
-
-            // Add click outside handler
-            modal.onclick = (e) => {
-                if (e.target === modal) {
-                    closeBtn.onclick();
-                }
+            closeBtn.focus();
+            closeBtn.onclick = () => {
+                modal.style.display = 'none';
+                this.previousFocus?.focus();
             };
-            
+            modal.onclick = event => {
+                if (event.target === modal) closeBtn.click();
+            };
         } catch (error) {
             console.error('Error showing issue details:', error);
             showNotification('שגיאה בטעינת פרטי התקלה', 'error');
@@ -705,7 +659,10 @@ export class IssuesManager {
 
     async updateIssue(issueId, updates) {
         try {
-            await fetchJson(appUrl(`issues/${issueId}/update`), { method: 'PUT', json: updates });
+            const current = this.issues.find(row => row.id === issueId);
+            await fetchJson(appUrl(`issues/${issueId}/update`), {
+                method: 'PUT', json: { ...updates, expected_updated_at: current.updated_at }
+            });
             showNotification('התקלה עודכנה בהצלחה', 'success');
             await this.loadIssues();
             
@@ -716,6 +673,7 @@ export class IssuesManager {
             }
         } catch (error) {
             showNotification('error', error.message);
+            await this.loadIssues();
         }
     }
 

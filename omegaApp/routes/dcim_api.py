@@ -4,8 +4,8 @@ import requests
 from flask import Blueprint, jsonify, request
 from werkzeug.exceptions import BadRequest
 
-from ..modules.dcim_manager import DCIMManager
 from ..modules.dcim_client import AmbiguousAsset
+from ..modules.dcim_manager import DCIMManager
 from ..security import require_integration_write
 
 dcim_api = Blueprint("dcim_api", __name__, url_prefix="/api/dcim")

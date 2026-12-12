@@ -50,7 +50,7 @@ def panel_statistics(db):
         SELECT
             room,
             COUNT(*) as panel_count,
-            SUM(CASE WHEN status = 'True' OR status = '1' THEN 1 ELSE 0 END) as active_panels,
+            SUM(CASE WHEN lower(status) IN ('true', '1') THEN 1 ELSE 0 END) as active_panels,
             COUNT(DISTINCT rack) as rack_count,
             COUNT(DISTINCT classification) as classification_count,
             AVG(CAST(COALESCE(NULLIF(size, ''), '0') AS INTEGER)) as avg_size,
@@ -102,7 +102,7 @@ def panel_statistics(db):
             interface,
             classification,
             COUNT(*) as type_count,
-            SUM(CASE WHEN status = 'True' OR status = '1' THEN 1 ELSE 0 END) as active_count
+            SUM(CASE WHEN lower(status) IN ('true', '1') THEN 1 ELSE 0 END) as active_count
         FROM panels
         WHERE inventory_missing=0 AND interface IS NOT NULL
         GROUP BY interface, classification
@@ -127,7 +127,7 @@ def panel_statistics(db):
             COUNT(*) as count,
             COUNT(DISTINCT room) as room_count,
             COUNT(DISTINCT rack) as rack_count,
-            SUM(CASE WHEN status = 'True' OR status = '1' THEN 1 ELSE 0 END) as active_count
+            SUM(CASE WHEN lower(status) IN ('true', '1') THEN 1 ELSE 0 END) as active_count
         FROM panels
         WHERE inventory_missing=0 AND classification IS NOT NULL
         GROUP BY classification
@@ -163,7 +163,7 @@ def panel_statistics(db):
             COUNT(DISTINCT interface) as total_interfaces,
             AVG(CAST(COALESCE(NULLIF(size, ''), '0') AS INTEGER)) as avg_panel_size,
             COUNT(*) as total_panels,
-            SUM(CASE WHEN status = 'True' OR status = '1' THEN 1 ELSE 0 END) as active_panels
+            SUM(CASE WHEN lower(status) IN ('true', '1') THEN 1 ELSE 0 END) as active_panels
         FROM panels WHERE inventory_missing=0
     """)
     summary_data = cursor.fetchone()

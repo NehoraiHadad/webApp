@@ -217,7 +217,7 @@ style.textContent = `
         max-height: 100% !important;
     }
 
-    .modal-body {
+    .modal-body:has(canvas) {
         position: relative;
         width: 100%;
         height: 60vh;

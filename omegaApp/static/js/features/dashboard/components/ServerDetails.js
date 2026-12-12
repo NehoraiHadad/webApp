@@ -1,20 +1,20 @@
-import { appUrl } from '../../../core/http.js';
+import { renderServerContext } from '../../../core/server-context.js';
+import { firmwareLink } from '../utils/FirmwareLink.js';
 import { escapeHtml } from '../utils/DomUtils.js';
 export default class ServerDetails {
     constructor() {
         this.initializeModal();
-        ServerDetails.addStyles();
     }
 
     initializeModal() {
         // Create modal container if it doesn't exist
         if (!document.getElementById('server-details-modal')) {
             const modalHtml = `
-                <div id="server-details-modal" class="modal">
+                <dialog id="server-details-modal" aria-labelledby="server-detail-title">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h2 class="modal-title">פרטי שרת</h2>
-                            <button class="modal-close">
+                            <h2 class="modal-title" id="server-detail-title">פרטי שרת</h2>
+                            <button class="modal-close" aria-label="סגירה" autofocus>
                                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <path d="M18 6L6 18M6 6l12 12"/>
                                 </svg>
@@ -22,7 +22,7 @@ export default class ServerDetails {
                         </div>
                         <div class="modal-body"></div>
                     </div>
-                </div>
+                </dialog>
             `;
             document.body.insertAdjacentHTML('beforeend', modalHtml);
         }
@@ -42,16 +42,23 @@ export default class ServerDetails {
     show(server) {
         this.modalTitle.textContent = server.hostname || 'פרטי שרת';
         this.modalBody.innerHTML = this.createDetailsContent(server);
-        this.modal.classList.add('fade-in');
+        const context = this.modalBody.querySelector('.server-context-slot');
+        if (server.serial && !server.duplicate_sources?.length) {
+            renderServerContext(context, server.serial);
+        }
+        this.modal.showModal();
+        this.modalBody.scrollTop = 0;
     }
 
     hide() {
-        this.modal.classList.remove('fade-in');
+        this.modal.close();
     }
 
     createDetailsContent(server) {
         return `
             <div class="server-details-content">
+                ${firmwareLink(server)}
+                <div class="server-context-slot"></div>
                 ${this.createBasicInfoSection(server)}
                 <p>מקור: ${escapeHtml(server.source || '—')} · מועד הקובץ: ${escapeHtml(server.last_updated || '—')}</p>
                 ${server.duplicate_sources?.length ? '<p>מקורות מתנגשים: ' + server.duplicate_sources.map(item => escapeHtml(item.file)).join(', ') + '</p>' : ''}
@@ -72,19 +79,19 @@ export default class ServerDetails {
                 <div class="details-grid">
                     <div class="details-item">
                         <span class="details-label">כתובת IP</span>
-                        <span class="details-value">${escapeHtml(server.mgmt_ip ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.mgmt_ip ?? '—')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">מספר סידורי</span>
-                        <span class="details-value">${escapeHtml(server.serial ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.serial ?? '—')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">דגם</span>
-                        <span class="details-value">${escapeHtml(server.model ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.model ?? '—')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">יצרן</span>
-                        <span class="details-value">${escapeHtml(server.vendor ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.vendor ?? '—')}</span>
                     </div>
                 </div>
             </div>
@@ -98,19 +105,19 @@ export default class ServerDetails {
                 <div class="details-grid">
                     <div class="details-item">
                         <span class="details-label">חדר שרתים</span>
-                        <span class="details-value">${escapeHtml(server.location?.data_center ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.location?.data_center ?? '—')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">חדר</span>
-                        <span class="details-value">${escapeHtml(server.location?.room ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.location?.room ?? '—')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">מסד</span>
-                        <span class="details-value">${escapeHtml(server.location?.rack ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.location?.rack ?? '—')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">מיקום במסד</span>
-                        <span class="details-value">${escapeHtml(server.location?.u ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.location?.u ?? '—')}</span>
                     </div>
                 </div>
             </div>
@@ -124,15 +131,15 @@ export default class ServerDetails {
                 <div class="details-grid">
                     <div class="details-item">
                         <span class="details-label">זיכרון</span>
-                        <span class="details-value">${escapeHtml(server.memory?.total ?? 'N/A')} GiB</span>
+                        <span class="details-value">${escapeHtml(server.memory?.total ?? '—')} GiB</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">מספר מעבדים</span>
-                        <span class="details-value">${escapeHtml(server.processors?.count ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.processors?.count ?? '—')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">ליבות למעבד</span>
-                        <span class="details-value">${escapeHtml(server.processors?.cores_per_cpu ?? 'N/A')}</span>
+                        <span class="details-value">${escapeHtml(server.processors?.cores_per_cpu ?? '—')}</span>
                     </div>
                     <div class="details-item">
                         <span class="details-label">סה"כ ליבות</span>
@@ -150,8 +157,8 @@ export default class ServerDetails {
             .map(device => `
                 <div class="details-item device-item">
                     <div class="device-info">
-                        <span class="device-name">${escapeHtml(device.name ?? 'N/A')}</span>
-                        <span class="device-meta">${escapeHtml(device.vendor ?? 'N/A')} | ${escapeHtml(device.class ?? 'N/A')}</span>
+                        <span class="device-name">${escapeHtml(device.name ?? '—')}</span>
+                        <span class="device-meta">${escapeHtml(device.vendor ?? '—')} | ${escapeHtml(device.class ?? '—')}</span>
                     </div>
                 </div>
             `).join('');
@@ -191,10 +198,10 @@ export default class ServerDetails {
                                     ${Array.isArray(drives) ? drives.map(drive => `
                                         <div class="drive-item">
                                             <div class="drive-info">
-                                                <span class="drive-model">${escapeHtml(drive.model ?? 'N/A')}</span>
+                                                <span class="drive-model">${escapeHtml(drive.model ?? '—')}</span>
                                                 <div class="drive-meta">
-                                                    <span class="drive-id">${escapeHtml(drive.id ?? 'N/A')}</span>
-                                                    <span class="drive-capacity">${escapeHtml(drive.capacity_gb ?? 'N/A')} GB</span>
+                                                    <span class="drive-id">${escapeHtml(drive.id ?? '—')}</span>
+                                                    <span class="drive-capacity">${escapeHtml(drive.capacity_gb ?? '—')} GB</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -225,10 +232,10 @@ export default class ServerDetails {
                                     ${Array.isArray(devices) ? devices.map(device => `
                                         <div class="drive-item">
                                             <div class="drive-info">
-                                                <span class="drive-model">${escapeHtml(device.name ?? 'N/A')}</span>
+                                                <span class="drive-model">${escapeHtml(device.name ?? '—')}</span>
                                                 <div class="drive-meta">
-                                                    <span class="drive-id">${escapeHtml(device.class ?? 'N/A')}</span>
-                                                    <span class="drive-capacity">${escapeHtml(device.vendor ?? 'N/A')}</span>
+                                                    <span class="drive-id">${escapeHtml(device.class ?? '—')}</span>
+                                                    <span class="drive-capacity">${escapeHtml(device.vendor ?? '—')}</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -268,15 +275,15 @@ export default class ServerDetails {
                         <div class="metric-values">
                             <div class="metric-item">
                                 <span class="metric-label">מקסימום</span>
-                                <span class="metric-value">${escapeHtml(server.power?.max ?? 'N/A')}</span>
+                                <span class="metric-value">${escapeHtml(server.power?.max ?? '—')}</span>
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">ממוצע</span>
-                                <span class="metric-value">${escapeHtml(server.power?.avg ?? 'N/A')}</span>
+                                <span class="metric-value">${escapeHtml(server.power?.avg ?? '—')}</span>
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">מינימום</span>
-                                <span class="metric-value">${escapeHtml(server.power?.min ?? 'N/A')}</span>
+                                <span class="metric-value">${escapeHtml(server.power?.min ?? '—')}</span>
                             </div>
                         </div>
                     </div>
@@ -288,15 +295,15 @@ export default class ServerDetails {
                         <div class="metric-values">
                             <div class="metric-item">
                                 <span class="metric-label">מקסימום</span>
-                                <span class="metric-value">${escapeHtml(server.temperature?.max ?? 'N/A')}</span>
+                                <span class="metric-value">${escapeHtml(server.temperature?.max ?? '—')}</span>
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">ממוצע</span>
-                                <span class="metric-value">${escapeHtml(server.temperature?.avg ?? 'N/A')}</span>
+                                <span class="metric-value">${escapeHtml(server.temperature?.avg ?? '—')}</span>
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">מינימום</span>
-                                <span class="metric-value">${escapeHtml(server.temperature?.min ?? 'N/A')}</span>
+                                <span class="metric-value">${escapeHtml(server.temperature?.min ?? '—')}</span>
                             </div>
                         </div>
                     </div>
@@ -306,14 +313,6 @@ export default class ServerDetails {
     }
 
     calculateTotalCores(server) {
-        return server.processors?.total_cores ?? 'N/A';
-    }
-
-    static addStyles() {
-        // Load external CSS file
-        const link = document.createElement('link');
-        link.rel = 'stylesheet';
-        link.href = appUrl('static/css/features/dashboard/components/server-details.css');
-        document.head.appendChild(link);
+        return server.processors?.total_cores ?? '—';
     }
 }

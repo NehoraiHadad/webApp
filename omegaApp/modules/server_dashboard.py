@@ -1,16 +1,25 @@
 import json
 import threading
-from pathlib import Path
-from flask import current_app
-from typing import Dict, List, Any, Optional
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from hashlib import sha256
-from .inventory_fields import normalize
+from pathlib import Path
+from typing import Any
+
+from flask import current_app
+
 from ..logger_manager import LoggerManager
 from .dcim_analyzer import DCIMAnalyzer
+from .inventory_fields import normalize
 
-# Get logger from LoggerManager
 logger = LoggerManager().get_logger()
+
+
+def get_server_manager():
+    if "inventory" not in current_app.extensions:
+        current_app.extensions["inventory"] = ServerDataManager(
+            current_app.config["SERVERS_DATA_DIR"]
+        )
+    return current_app.extensions["inventory"]
 
 
 class ServerDataManager:
@@ -52,7 +61,7 @@ class ServerDataManager:
                         if not isinstance(data, dict):
                             raise ValueError("Expected inventory object")
                         modified = datetime.fromtimestamp(
-                            mtime / 1e9, timezone.utc
+                            mtime / 1e9, UTC
                         ).isoformat()
                         for key, raw in data.items():
                             if not isinstance(raw, dict):
@@ -79,13 +88,13 @@ class ServerDataManager:
                     duplicates = {
                         key: value for key, value in sources.items() if len(value) > 1
                     }
-                    for address in duplicates:
-                        rows[address]["duplicate_sources"] = duplicates[address]
+                    for address, sources_for_address in duplicates.items():
+                        rows[address]["duplicate_sources"] = sources_for_address
                     self._snapshot = dict(sorted(rows.items()))
                     self._signature = signature
                     self._metadata = {
                         "status": "fresh",
-                        "loaded_at": datetime.now(timezone.utc).isoformat(),
+                        "loaded_at": datetime.now(UTC).isoformat(),
                         "oldest_source_at": min(
                             (r["last_updated"] for r in rows.values()), default=None
                         ),
@@ -100,7 +109,7 @@ class ServerDataManager:
                         ),
                     }
                 return self._snapshot.copy(), self._metadata.copy()
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, RecursionError, OverflowError) as exc:
                 logger.warning("Inventory refresh failed: %s", exc)
                 meta = dict(
                     self._metadata,
@@ -135,12 +144,34 @@ class ServerDataManager:
         projected["dcim_status"] = status
         return projected
 
+    def power_by_serial(self):
+        """Match dashboard readings only when one inventory row owns the serial."""
+        rows, metadata = self.snapshot()
+        if metadata["status"] != "fresh":
+            return {}
+        readings = {}
+        for row in rows.values():
+            serial = (row.get("serial") or "").casefold()
+            if not serial:
+                continue
+            watts = row["power"]["avg"]
+            if (
+                serial in readings
+                or row.get("duplicate_sources")
+                or watts is None
+                or watts < 0
+            ):
+                readings[serial] = None
+            else:
+                readings[serial] = {"watts": watts, "updated": row["last_updated"]}
+        return readings
+
     def set_dcim_client(self, dcim_client):
         """Set or update DCIM client"""
         self.dcim_client = dcim_client
         self.dcim_analyzer = DCIMAnalyzer(self.dcim_client)
 
-    def analyze_server_dcim(self, mgmt_ip: str) -> Dict:
+    def analyze_server_dcim(self, mgmt_ip: str) -> dict:
         """Analyze a single server against DCIM"""
         if not self.dcim_analyzer:
             return {"status": "error", "error": "DCIM integration not configured"}
@@ -151,7 +182,7 @@ class ServerDataManager:
 
         return self.dcim_analyzer.analyze_server(server_data)
 
-    def analyze_servers_dcim(self, mgmt_ips: Optional[List[str]] = None) -> Dict:
+    def analyze_servers_dcim(self, mgmt_ips: list[str] | None = None) -> dict:
         """Analyze multiple servers against DCIM"""
         if not self.dcim_analyzer:
             return {"status": "error", "error": "DCIM integration not configured"}
@@ -164,7 +195,7 @@ class ServerDataManager:
 
         return {"status": "success", "results": results}
 
-    def update_dcim(self, mgmt_ip: str, fields_to_update: List[str]) -> Dict:
+    def update_dcim(self, mgmt_ip: str, fields_to_update: list[str]) -> dict:
         """Update DCIM with server data"""
         if not self.dcim_analyzer:
             return {"status": "error", "error": "DCIM integration not configured"}
@@ -175,7 +206,7 @@ class ServerDataManager:
 
         return self.dcim_analyzer.update_dcim(server_data, fields_to_update)
 
-    def update_servers_dcim(self, updates: Dict[str, List[str]]) -> Dict:
+    def update_servers_dcim(self, updates: dict[str, list[str]]) -> dict:
         """Update multiple servers in DCIM"""
         if not self.dcim_analyzer:
             return {"status": "error", "error": "DCIM integration not configured"}
@@ -186,45 +217,19 @@ class ServerDataManager:
 
         return {"status": "success", "results": results}
 
-    def get_all_assets(self) -> List[Dict[str, Any]]:
-        """Get all servers with DCIM analysis if available"""
-        try:
-            servers = [
-                self.projection(row, "legacy") for row in self.servers_data.values()
-            ]
-
-            # If DCIM analyzer is available, enrich data with DCIM information
+    def get_all_assets(self) -> list[dict[str, Any]]:
+        """Include comparison results when a DCIM analyzer is attached."""
+        servers = [self.projection(row, "legacy") for row in self.servers_data.values()]
+        for server in servers:
             if self.dcim_analyzer:
-                for server in servers:
-                    try:
-                        dcim_info = self.dcim_analyzer.analyze_server(server)
-                        server.update(dcim_info)
-                    except Exception as e:
-                        logger.error(
-                            f"Error analyzing DCIM for server {server.get('mgmt_ip')}: {str(e)}"
-                        )
-                        server["dcim_status"] = "error"
-                        server["dcim_error"] = str(e)
+                server.update(self.dcim_analyzer.analyze_server(server))
             else:
-                # If no DCIM analyzer, mark servers as DCIM not available
-                for server in servers:
-                    server["dcim_status"] = (
-                        "not_analyzed"
-                        if current_app.config.get("DCIM_BASE_URL")
-                        else "not_available"
-                    )
-                    server["dcim_message"] = ""
+                server["dcim_status"] = (
+                    "not_analyzed" if current_app.config.get("DCIM_BASE_URL")
+                    else "not_available"
+                )
+                server["dcim_message"] = ""
+        return servers
 
-            return servers
-
-        except Exception as e:
-            logger.error(f"Error getting all servers: {str(e)}")
-            raise
-
-    def get_server(self, mgmt_ip: str) -> Dict:
-        """Get data for a specific server"""
-        try:
-            return self.servers_data.get(mgmt_ip, {})
-        except Exception as e:
-            logger.error(f"Error getting server {mgmt_ip}: {str(e)}")
-            return {}
+    def get_server(self, mgmt_ip: str) -> dict:
+        return self.servers_data.get(mgmt_ip, {})

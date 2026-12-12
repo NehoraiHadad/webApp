@@ -225,7 +225,38 @@ def integration_tracking(db, _schema):
                 BEGIN UPDATE panel_generation SET revision=revision+1 WHERE id=1; END""")
 
 
-MIGRATIONS = (baseline, integration_tracking)
+def firmware_delivery(db, _schema):
+    apply_statements(
+        db,
+        """
+        CREATE TABLE IF NOT EXISTS firmware_sync (
+            instance_id TEXT PRIMARY KEY REFERENCES automations(instance_id),
+            serial TEXT NOT NULL COLLATE NOCASE,
+            component TEXT NOT NULL,
+            property_name TEXT NOT NULL,
+            destination TEXT NOT NULL,
+            source_version TEXT NOT NULL,
+            version TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt INTEGER NOT NULL DEFAULT 0,
+            asset_id TEXT,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_context_issues
+            ON issues(trim(serial_number) COLLATE NOCASE, created_at DESC, id DESC)
+            WHERE status IN ('open','in_progress');
+        CREATE INDEX IF NOT EXISTS idx_context_jobs
+            ON automations(user_id,trim(serial_number) COLLATE NOCASE,created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_firmware_sync_due
+            ON firmware_sync(status, next_attempt);
+        CREATE INDEX IF NOT EXISTS idx_firmware_sync_device
+            ON firmware_sync(serial, component);
+        """,
+    )
+
+
+MIGRATIONS = (baseline, integration_tracking, firmware_delivery)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

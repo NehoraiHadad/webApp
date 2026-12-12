@@ -1,43 +1,20 @@
 #openSearchBtn {
-    background: rgba(255, 255, 255, 0.1);
-    color: white;
-    padding: var(--spacing-sm);
-    border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: var(--transition-smooth);
-    width: 40px;
-    height: 40px;
+    gap: .5rem;
+    margin-inline-start: auto;
+    border: 1px solid #ffffff38;
+    padding-inline: .7rem;
+    font-size: .95rem;
 }
 
-#openSearchBtn svg {
-    width: 20px;
-    height: 20px;
-    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+#openSearchBtn kbd {
+    color: #bdd1d6;
+    font: .78rem Arial, sans-serif;
+    padding: .2rem .32rem;
+    border-radius: 4px;
+    background: #ffffff14;
 }
 
-#openSearchBtn:hover {
-    background: rgba(255, 255, 255, 0.2);
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+@media (max-width: 540px) {
+    #openSearchBtn { padding: 0; border: none; }
+    #openSearchBtn span, #openSearchBtn kbd { display: none; }
 }
-
-#openSearchBtn:hover svg {
-    transform: scale(1.1);
-}
-
-#openSearchBtn:active {
-    transform: translateY(0);
-}
-
-#openSearchBtn.active {
-    background: var(--primary-color);
-    transform: rotate(90deg);
-}
-
-#openSearchBtn.active svg {
-    transform: scale(0.9);
-} 

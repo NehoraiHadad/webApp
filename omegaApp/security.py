@@ -1,8 +1,8 @@
 """Identity, endpoint permissions and independent integration write controls."""
 
 from flask import current_app, g, request, session
-from werkzeug.exceptions import Forbidden, ServiceUnavailable, Unauthorized
 from werkzeug.datastructures import WWWAuthenticate
+from werkzeug.exceptions import Forbidden, ServiceUnavailable, Unauthorized
 from werkzeug.security import check_password_hash
 
 WRITE_PERMISSIONS = {
@@ -29,6 +29,7 @@ WRITE_PERMISSIONS = {
     "duty_roster.delete_assignment": "roster.assign",
     "duty_roster.delete_assignments_range": "roster.assign",
     "duty_roster.auto_schedule": "roster.assign",
+    "firmware_sync.retry": "dcim.asset_write",
     "automations_api.preview": "automation.prepare",
     "automations_api.prepare_automation_api": "automation.prepare",
     "automations_api.start_automation_api": "automation.execute",
@@ -58,7 +59,7 @@ READ_CAPABILITIES = frozenset(
 OPERATOR_CAPABILITIES = READ_CAPABILITIES | (
     set(WRITE_PERMISSIONS.values()) - {"dcim.raw_write"}
 )
-INTEGRATIONS = {"ucs", "dcim", "jira"}
+INTEGRATIONS = {"ucs", "dell", "dcim", "jira"}
 
 
 class IntegrationWriteDisabled(ServiceUnavailable):
