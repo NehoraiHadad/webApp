@@ -142,3 +142,36 @@ def test_log_search_merges_processes_preserves_tracebacks(
     assert client.get(endpoint + "&keyword=[stage]").json["results"]["2026-01-02"] == [
         records[1]
     ]
+
+
+def test_v4_campaign_upgrade_retains_approved_serial_order(tmp_path):
+    from omegaApp.migrations.upgrade import MIGRATIONS
+
+    schema = Path("omegaApp/schema.sql").read_text()
+    with sqlite3.connect(tmp_path / "campaign.sqlite") as db:
+        for migrate in MIGRATIONS[:4]:
+            migrate(db, schema)
+        db.execute("PRAGMA user_version=4")
+        db.execute("""INSERT INTO upgrade_campaigns(id,owner,name,starts,ends,wave_size)
+                      VALUES('legacy','alice','Old batch',1,2,2)""")
+        for position, status in enumerate(["completed", "queued", "queued", "draft"]):
+            job = str(position)
+            db.execute(
+                "INSERT INTO automations(instance_id,user_id,status) VALUES (?,'alice',?)",
+                (job, status),
+            )
+            db.execute(
+                "INSERT INTO campaign_jobs VALUES ('legacy',?,?)", (job, position)
+            )
+        db.commit()
+        apply_schema(db, schema)
+        apply_schema(db, schema)
+        assert db.execute(
+            "SELECT mode, parallel_limit FROM upgrade_campaigns"
+        ).fetchone() == ("serial", 1)
+        assert list(
+            db.execute(
+                "SELECT wave_no,status FROM campaign_jobs JOIN automations USING(instance_id) ORDER BY position"
+            )
+        ) == [(0, "completed"), (1, "queued"), (1, "queued"), (2, "draft")]
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()

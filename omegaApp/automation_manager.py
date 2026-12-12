@@ -5,6 +5,7 @@ import getpass
 import json
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import click
 from filelock import FileLock
@@ -14,16 +15,16 @@ from werkzeug.exceptions import Conflict, NotFound
 
 from .automation_journal import record_event
 from .db import get_db
-from .firmware_sync import describe_sync, process_due_sync
+from .firmware_sync import describe_sync, process_due_sync, process_sync
 from .modules import dell_update
-from .modules.change_policy import campaign_block, change_block
+from .modules.change_policy import change_block
 from .modules.firmware import ReviewRequired, approval_fingerprint, provider_for
 from .modules.ucs_plan import build_plan
 from .modules.update_firmware_server import inventory_handle
+from .modules.upgrade_dispatch import claim
 from .security import (
     allowed,
     integration_write_allowed,
-    permissions_for,
     require_integration_write,
 )
 from .worker_status import heartbeat
@@ -40,7 +41,9 @@ def owned_job(db, job):
     return row
 
 
-def allowed_actions(row):
+def allowed_actions(row, *, can_execute=None):
+    if can_execute is None:
+        can_execute = allowed("automation.execute")
     actions = ["events"]
     provider = provider_for(row["automation_type"])
     if allowed("automation.prepare"):
@@ -51,7 +54,7 @@ def allowed_actions(row):
         if (
             row["plan_fingerprint"]
             and (row["plan_expires_at"] or 0) > time.time()
-            and allowed("automation.execute")
+            and can_execute
             and integration_write_allowed(provider)
         ):
             actions.append("start")
@@ -71,13 +74,13 @@ def allowed_actions(row):
     return actions
 
 
-def validate_start(db, row, kind, supplied):
+def validate_start(db, row, kind, supplied, *, can_execute=None):
     reason = change_block(db, row["serial_number"])
     if reason:
         raise Conflict(reason)
     if (
         row["automation_type"] != kind
-        or "start" not in allowed_actions(row)
+        or "start" not in allowed_actions(row, can_execute=can_execute)
         or supplied != row["plan_fingerprint"]
     ):
         raise Conflict("Automation cannot be started in its current state")
@@ -303,78 +306,53 @@ class AutomationManager:
         return new
 
     def run_next(self):
+        return bool(run_batch(self, single=True))
+
+
+def _execute(app, manager, job):
+    # Each SDK session, event loop and SQLite connection belongs to one thread.
+    with app.app_context():
         db = get_db()
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            job = db.execute(
-                """SELECT queued.* FROM automations AS queued
-                   LEFT JOIN campaign_jobs AS cj ON cj.instance_id=queued.instance_id
-                   WHERE queued.status='queued' AND NOT EXISTS (
-                       SELECT 1 FROM automations AS active
-                       WHERE active.status IN ('running','stopping','recovery_required')
-                         AND trim(active.serial_number)=trim(queued.serial_number) COLLATE NOCASE
-                   )
-                   ORDER BY COALESCE((SELECT min(base.created_at) FROM campaign_jobs j JOIN automations base
-                       USING(instance_id) WHERE j.campaign_id=cj.campaign_id), queued.created_at),
-                       cj.campaign_id,cj.position,queued.rowid LIMIT 1"""
-            ).fetchone()
-            if job is None:
-                return False
-            provider = provider_for(job["automation_type"])
-            account = current_app.config["ACCOUNTS"].get(job["approved_by"])
-            reason = change_block(db, job["serial_number"]) or campaign_block(
-                db, job, time.time()
-            )
-            if (
-                reason
-                or job["automation_type"] not in self.automation_types
-                or not integration_write_allowed(provider)
-                or not account
-                or job["approved_by"] != job["user_id"]
-                or "automation.execute" not in permissions_for(account)
-                or not job["plan_json"]
-                or not job["plan_fingerprint"]
-                or (job["plan_expires_at"] or 0) <= time.time()
-            ):
-                message = (
-                    reason
-                    or f"A fresh approved plan and {provider.upper()} write access are required"
-                )
-                db.execute(
-                    "UPDATE automations SET status='review_required',message=?,plan_fingerprint=NULL,approved_by=NULL WHERE instance_id=?",
-                    (message, job["instance_id"]),
-                )
-                record_event(db, job["instance_id"], "review_required", message)
-                return True
-            db.execute(
-                "UPDATE automations SET status='running',attempt=attempt+1,maintenance_ack_by=NULL WHERE instance_id=?",
-                (job["instance_id"],),
-            )
-            record_event(
-                db, job["instance_id"], "validating", "Rechecking approved inventory"
-            )
+        key = job["instance_id"]
         try:
-            asyncio.run(
-                self.automation_types[job["automation_type"]](job["instance_id"]).run(
-                    job["instance_id"]
-                )
-            )
+            asyncio.run(manager.automation_types[job["automation_type"]](key).run(key))
         except Exception:
-            current_app.logger.exception(
-                "Automation worker failed for %s", job["instance_id"]
-            )
+            app.logger.exception("Automation worker failed for %s", key)
+            db.rollback()
             with db:
-                db.execute(
-                    "UPDATE automations SET status='recovery_required' WHERE instance_id=?",
-                    (job["instance_id"],),
+                changed = db.execute(
+                    """UPDATE automations SET status='recovery_required'
+                       WHERE instance_id=? AND status IN ('running','stopping')""",
+                    (key,),
                 )
-                record_event(
-                    db,
-                    job["instance_id"],
-                    "recovery_required",
-                    "Worker failed unexpectedly",
-                )
-        return True
+                if changed.rowcount:
+                    record_event(
+                        db, key, "recovery_required", "Worker failed unexpectedly"
+                    )
+
+
+def run_batch(manager, *, single=False):
+    """Drain one cohort before considering new work or writing to IT Advisor."""
+    jobs, handled = claim(manager, single=single)
+    app = current_app._get_current_object()
+    if len(jobs) == 1:
+        _execute(app, manager, jobs[0])
+    elif jobs:
+        with ThreadPoolExecutor(
+            max_workers=len(jobs), thread_name_prefix="upgrade"
+        ) as pool:
+            pending = {pool.submit(_execute, app, manager, job) for job in jobs}
+            while pending:
+                done, pending = wait(pending, timeout=10)
+                heartbeat("ucs")
+                for future in done:
+                    future.result()
+    for job in jobs:
+        try:
+            process_sync(job["instance_id"])
+        except Exception:
+            app.logger.exception("DCIM sync interrupted for %s", job["instance_id"])
+    return handled
 
 
 @click.command("automation-worker")
@@ -400,7 +378,7 @@ def worker(once):
         while True:
             heartbeat("ucs")
             synced = process_due_sync()
-            processed = current_app.automationManager.run_next()
+            processed = run_batch(current_app.automationManager, single=once)
             if once:
                 return
             if not processed and not synced:

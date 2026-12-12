@@ -57,6 +57,16 @@
 
 [דוגמת החיפוש של Dell](https://github.com/dell/OpenManage-Enterprise/blob/master/Python/get_device_inventory.py) · [שדות המלאי ב־OME](https://github.com/dell/OpenManage-Enterprise/blob/master/Python/get_device_list.py)
 
+## תנאי שחרור לקמפיין שדרוגים
+
+הבדיקות חלות על קמפיינים במצב מקבילי או אוטומטי, כולל שרת הניסיון. שתי בדיקות הקריאה הבאות כבויות כברירת מחדל. אפשר להפעיל כל אחת בנפרד. לאחר ההפעלה, כשל בחיבור, חוסר הרשאה או תשובה שאינה מאפשרת לאמת את התנאי יעצרו את שחרור המשימה לבדיקה.
+
+- `UPGRADE_JIRA_APPROVED_STATUSES` היא רשימת JSON של שמות מצבים מותרים, למשל `["Approved","Authorized"]`. ערך ברירת המחדל הוא `[]`. הגדירו את `JIRA_DEPLOYMENT` כ־`cloud` או `data_center` ואת פרטי הקריאה של Jira. בקמפיין הזינו את מפתח כרטיס השינוי. לפני השחרור היישום קורא את `status` דרך `/rest/api/3/issue/{key}` בענן או `/rest/api/2/issue/{key}` ב־Data Center. המפתח המוחזר חייב להתאים לכרטיס שבקמפיין ושם המצב חייב להופיע ברשימה.
+- `UPGRADE_VMWARE_MIN_REMAINING` הוא מספר המארחים הנוספים הנדרשים באשכול במהלך השדרוג. ברירת המחדל היא `0`. ערכים בין 1 ל־95 מפעילים אימות מול vCenter. לדוגמה, `2` דורש שני מארחים אחרים מחוברים, פועלים, מחוץ למצב תחזוקה וללא הסגר. מארח היעד עצמו חייב להיות מחובר, פועל וכבר במצב תחזוקה. היישום מזהה את האשכול ומונע שחרור מקביל של מארחים מאותו אשכול. הבדיקה סופרת מארחים זמינים ואינה מודדת קיבולת CPU או זיכרון פנויה.
+- `VMWARE_VIM_RELEASE` היא גרסת ממשק VI JSON שמשמשת לקריאת השיוך לאשכול ומצב המארחים. ברירת המחדל היא `8.0.3.0`. התאימו את הערך לגרסה שהשרת מספק. ההפעלה שהוגדרה ב־`VMWARE_SESSION_ID` זקוקה לגישת קריאה ל־vCenter Automation API ול־VI JSON API. יש עדיפות למיפוי המפורש ב־`VMWARE_HOSTS`. ללא מיפוי נדרש שם מארח ייחודי במרשם הפעיל.
+
+[קריאת הכרטיס ב־Jira Cloud](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/#api-rest-api-3-issue-issueidorkey-get) · [שיוך המארח](https://developer.broadcom.com/xapis/virtual-infrastructure-json-api/latest/sdk/vim25/release/HostSystem/moId/parent/get/) · [חברי האשכול](https://developer.broadcom.com/xapis/virtual-infrastructure-json-api/latest/sdk/vim25/release/ClusterComputeResource/moId/host/get/) · [נתוני זמן ריצה](https://developer.broadcom.com/xapis/virtual-infrastructure-json-api/latest/sdk/vim25/release/HostSystem/moId/runtime/get/)
+
 ## בדיקת החיבורים
 
-הריצו `uv run --locked --extra test python -m pytest tests/test_providers.py`. הבדיקות מפעילות מדמי HTTPS מקומיים עם תעודות בדיקה ובודקות גם סתירות זהות, מצב חסר, דחיית הפניה, תעודה לא מהימנה וכשל חלקי. את התאימות לגרסה ולהרשאות בארגון בודקים באמצעות נכס רשום בכרטיס הנכס.
+הריצו `uv run --locked --extra test python -m pytest tests/test_providers.py tests/test_upgrade_preflight.py`. הבדיקות מפעילות מדמי HTTPS מקומיים עם תעודות בדיקה ובודקות גם סתירות זהות, מצב חסר, ביטול אישור, מחסור במארחים זמינים, דחיית הפניה, תעודה לא מהימנה וכשל חלקי. את התאימות לגרסה ולהרשאות בארגון בודקים באמצעות נכס רשום בכרטיס הנכס.

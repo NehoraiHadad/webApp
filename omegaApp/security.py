@@ -12,6 +12,7 @@ WRITE_PERMISSIONS = {
     "handoff.save_note": "handoff.write",
     "campaigns.create": "automation.prepare",
     "campaigns.approve": "automation.execute",
+    "campaigns.endorse": "automation.parallel_approve",
     "campaigns.cancel": "automation.execute",
     "panels.edit": "panels.edit",
     "panels.reserve_route": "panels.reserve",
@@ -64,7 +65,7 @@ READ_CAPABILITIES = frozenset(
     {"app.read", "automation.read", "dcim.search", "chat.use"}
 )
 OPERATOR_CAPABILITIES = READ_CAPABILITIES | (
-    set(WRITE_PERMISSIONS.values()) - {"dcim.raw_write"}
+    set(WRITE_PERMISSIONS.values()) - {"dcim.raw_write", "automation.parallel_approve"}
 )
 INTEGRATIONS = {"ucs", "dell", "dcim", "jira"}
 
@@ -97,6 +98,8 @@ def permissions_for(account):
     role = account["role"]
     if role == "admin":
         return OPERATOR_CAPABILITIES | {
+            "automation.parallel",
+            "automation.parallel_approve",
             "dcim.raw_write",
             "ops.read",
             "logs.read",

@@ -1,6 +1,7 @@
 import asyncio
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from itertools import islice
 
 from flask import current_app
@@ -26,6 +27,15 @@ from .ucs_plan import (
 from .ucs_transport import VerifiedUcscHandle
 
 logger = LoggerManager().get_logger()
+
+
+@dataclass(frozen=True)
+class AssignedServer:
+    """Identity from the approved plan, independent of mutable SDK resources."""
+
+    dn: str
+    serial: str
+    assigned_to_dn: str
 
 
 def make_handle(hostname, username, password):
@@ -120,21 +130,32 @@ class UCSFirmwareUpgrader:
     def logout(self):
         self.handle.logout()
 
-    def update_template(self, server, expected, target):
+    def assigned_profile(self, server):
+        live = self.handle.query_dn(server.dn)
         profile = self.handle.query_dn(server.assigned_to_dn)
         if (
-            profile is None
+            live is None
+            or live.dn != server.dn
+            or live.serial != server.serial
+            or live.assigned_to_dn != server.assigned_to_dn
+            or profile is None
+            or profile.dn != server.assigned_to_dn
             or profile.pn_dn != server.dn
-            or (profile.src_templ_name or "") != expected
         ):
+            raise ReviewRequired("Physical server or assigned profile changed")
+        return profile
+
+    def update_template(self, server, expected, target):
+        profile = self.assigned_profile(server)
+        if (profile.src_templ_name or "") != expected:
             raise ReviewRequired("Profile association or template changed")
         profile.src_templ_name = target
         self.handle.set_mo(profile)
         self.handle.commit()
 
     def upgrade_server(self, server, firmware_version):
-        profile = self.handle.query_dn(server.assigned_to_dn)
-        if profile is None or profile.pn_dn != server.dn or profile.src_templ_name:
+        profile = self.assigned_profile(server)
+        if profile.src_templ_name:
             raise ReviewRequired("Assigned service profile or template changed")
         profile.host_fw_policy_name = firmware_version
         self.handle.add_mo(profile, modify_present=True)
@@ -211,7 +232,7 @@ class UCSFirmwareUpgrader:
                 return
             await asyncio.sleep(5)
 
-    async def wait_for_bundle(self, job_id, server, version):
+    async def wait_for_bundle(self, job_id, server, version, package):
         deadline = time.monotonic() + current_app.config.get("FIRMWARE_TIMEOUT", 3600)
         restarted = False
         while get_firmware_version(self.handle, server.dn) != version:
@@ -225,10 +246,12 @@ class UCSFirmwareUpgrader:
             if state == "pending-reboot" and not restarted:
                 await self.await_ack(job_id, deadline)
                 self.check_stop(job_id)
-                if (
-                    self.handle.query_dn(server.assigned_to_dn).oper_state
-                    == "pending-reboot"
-                ):
+                profile = self.assigned_profile(server)
+                if profile.src_templ_name or profile.host_fw_policy_name != package:
+                    raise RecoveryRequired(
+                        "Firmware policy changed during operator approval"
+                    )
+                if profile.oper_state == "pending-reboot":
                     self.mutate(
                         job_id,
                         "reboot",
@@ -265,14 +288,8 @@ class UCSFirmwareUpgrader:
     def restore_template(self, job_id, server, plan):
         original = plan["template"]
         try:
-            live_server = self.handle.query_dn(plan["server_dn"])
-            profile = self.handle.query_dn(plan["profile_dn"])
-            if (
-                live_server.serial != plan["serial"]
-                or live_server.assigned_to_dn != plan["profile_dn"]
-                or profile.pn_dn != plan["server_dn"]
-                or profile.src_templ_name
-            ):
+            profile = self.assigned_profile(server)
+            if profile.src_templ_name:
                 raise ValueError("Profile assignment or template changed")
         except Exception as exc:
             raise RecoveryRequired(
@@ -317,13 +334,10 @@ class UCSFirmwareUpgrader:
         try:
             try:
                 plan = self.validated_plan(job)
-                server = self.handle.query_dn(plan["server_dn"])
-                if (
-                    server is None
-                    or server.assigned_to_dn != plan["profile_dn"]
-                    or server.serial != plan["serial"]
-                ):
-                    raise ReviewRequired("Physical server or assigned profile changed")
+                server = AssignedServer(
+                    plan["server_dn"], plan["serial"], plan["profile_dn"]
+                )
+                self.assigned_profile(server)
             except ReviewRequired:
                 raise
             except Exception as exc:
@@ -389,7 +403,7 @@ class UCSFirmwareUpgrader:
                         package,
                     )
                     dispatched = True
-                    await self.wait_for_bundle(job_id, server, version)
+                    await self.wait_for_bundle(job_id, server, version, package)
                     self.journal(
                         job_id, "bundle_verified", f"Observed running bundle {version}"
                     )

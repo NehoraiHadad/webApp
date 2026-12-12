@@ -66,6 +66,15 @@ def deployment_options():
         "UCS_CA_BUNDLE": os.getenv("UCS_CA_BUNDLE"),
         "UCS_CONNECT_TIMEOUT": env_int("UCS_CONNECT_TIMEOUT", 4, 1, 60),
         "UCS_READ_TIMEOUT": env_int("UCS_READ_TIMEOUT", 25, 1, 120),
+        "UPGRADE_MAX_PARALLEL": env_int("UPGRADE_MAX_PARALLEL", 20, 1, 20),
+        "UPGRADE_DOMAINS": env_json("UPGRADE_DOMAINS", {}),
+        "UPGRADE_VMWARE_MIN_REMAINING": env_int(
+            "UPGRADE_VMWARE_MIN_REMAINING", 0, 0, 95
+        ),
+        "VMWARE_VIM_RELEASE": os.getenv("VMWARE_VIM_RELEASE", "8.0.3.0"),
+        "UPGRADE_JIRA_APPROVED_STATUSES": env_json(
+            "UPGRADE_JIRA_APPROVED_STATUSES", []
+        ),
         "FIRMWARE_TIMEOUT": env_int("FIRMWARE_TIMEOUT", 3600, 1, 86400),
         "DCIM_FIRMWARE_PROPERTY": os.getenv("DCIM_FIRMWARE_PROPERTY", ""),
         "DCIM_DELL_FIRMWARE_PROPERTIES": env_json("DCIM_DELL_FIRMWARE_PROPERTIES", {}),
@@ -106,6 +115,10 @@ def deployment_options():
 
 
 def validate_platform_config(config):
+    if not valid_list(config["UPGRADE_JIRA_APPROVED_STATUSES"]):
+        raise ValueError(
+            "UPGRADE_JIRA_APPROVED_STATUSES must be a list of status names"
+        )
     properties = config["DCIM_DELL_FIRMWARE_PROPERTIES"]
     if (
         not isinstance(properties, dict)

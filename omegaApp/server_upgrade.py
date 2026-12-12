@@ -5,7 +5,7 @@ from flask import current_app
 from .asset_registry import observe
 from .automation_journal import record_event
 from .db import get_db
-from .firmware_sync import enqueue_sync, process_sync
+from .firmware_sync import enqueue_sync
 from .modules import dell_update
 from .modules.firmware import (
     RecoveryRequired,
@@ -111,9 +111,3 @@ class ServerUpgrade:
                     "UPDATE automations SET plan_fingerprint=NULL,approved_by=NULL WHERE instance_id=?",
                     (instance_id,),
                 )
-        if status == "completed":
-            try:
-                process_sync(instance_id)
-            except Exception:  # noqa: BLE001 - delivery is retried by the outbox worker
-                # A sync outage must never requeue a verified hardware change.
-                current_app.logger.warning("DCIM sync interrupted for %s", instance_id)

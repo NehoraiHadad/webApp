@@ -4,84 +4,186 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/operations-work.css') }}">
 <script type="module" src="{{ url_for('static',filename='js/campaigns.js') }}"></script>
 {% endblock %}
-{% block content %}
-<div class="work-screen">
-<header><h1>קבוצות שדרוג</h1><a href="{{ url_for('automations.index') }}">הכנת טיוטות ומעקב אחרי ביצוע</a></header>
-{% if allowed('automation.prepare') %}
+{% set modes = {'serial':'בזה אחר זה', 'parallel':'במקביל', 'auto':'התאמה אוטומטית'} %}
+{% set states = {'queued':'בתור','draft':'טיוטה','review_required':'נדרשת בדיקה','running':'בתהליך','completed':'הושלם','stopped':'נעצר','stopping':'בעצירה','recovery_required':'נדרש בירור','failed':'נכשל'} %}
+
+{% macro editor() %}
 <form class="work-panel" method="post" id="new-campaign">
     <h2>תכנון קמפיין</h2>
-    <p>בחרו טיוטות לשרתים שונים. שרת הניסיון ידרוש אישור נפרד. לאחר אימות ההצלחה אפשר לאשר את הקבוצה הבאה. השרתים מתעדכנים בזה אחר זה, בחלון תחזוקה של עד 24 שעות.</p>
     {% if drafts|length >= 2 %}
-    <div class="work-table"><table>
-        <thead><tr><th>בחירה</th><th>שרת ניסיון</th><th>שרת</th><th>מספר סידורי</th><th>חבילה</th></tr></thead>
-        <tbody>{% for row in drafts %}
-        <tr>
-            <td><input type="checkbox" name="jobs" aria-label="הכללת {{row.serial_number}}" value="{{ row.instance_id }}"></td>
-            <td><input type="radio" name="trial" required aria-label="ניסיון על {{ row.serial_number }}" value="{{row.instance_id}}"></td>
-            <td>{{ row.server_name }}</td><td><bdi>{{row.serial_number}}</bdi></td><td><bdi>{{row.data}}</bdi></td>
-        </tr>{% endfor %}</tbody>
-    </table></div>
-    <div class="work-bar">
+    <p>בחרו שרת ניסיון ולפחות שרת נוסף. שרת הניסיון יעבור שדרוג לבדו. כל קבוצה נוספת דורשת אישור אחרי אימות הצלחת הקבוצה הקודמת.</p>
+    <div class="work-table">
+        <table>
+            <thead><tr><th>בחירה</th><th>שרת ניסיון</th><th>שרת</th><th>מספר סידורי</th><th>חבילה</th></tr></thead>
+            <tbody>
+            {% for row in drafts %}
+                <tr>
+                    <td><label><input type="checkbox" name="jobs" aria-label="הכללת {{ row.serial_number }}" value="{{ row.instance_id }}"><span>בחירה</span></label></td>
+                    <td><label><input type="radio" name="trial" required aria-label="ניסיון על {{ row.serial_number }}" value="{{ row.instance_id }}"><span>שרת ניסיון</span></label></td>
+                    <td data-label="שרת"><bdi>{{ row.server_name }}</bdi></td>
+                    <td data-label="מספר סידורי"><bdi>{{ row.serial_number }}</bdi></td>
+                    <td data-label="חבילה"><bdi>{{ row.data }}</bdi></td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="campaign-fields">
         <label>שם הקמפיין<input name="name" required maxlength="100"></label>
         <label>מפתח שינוי ב־Jira<input name="jira" dir="ltr" placeholder="CHG-123"></label>
         <label>שרתים בכל קבוצה<input type="number" name="size" value="3" min="1" max="20" required></label>
-    </div>
-    <div class="work-bar">
         <label>התחלה לפי השעון המקומי<input type="datetime-local" required name="localStart"></label>
-        <label>סיום<input type="datetime-local" required name="localEnd"></label>
+        <label>סיום בתוך 24 שעות<input type="datetime-local" required name="localEnd"></label>
         <input type="hidden" name="starts"><input type="hidden" name="ends">
+        <label>המתנה בין קבוצות בדקות<input type="number" name="cooldown" value="0" min="0" max="1440" required></label>
+    </div>
+
+    {% if allowed('automation.parallel') and max_parallel|default(1) >= 2 %}
+    <fieldset class="campaign-mode">
+        <legend>אופן הביצוע בקבוצה</legend>
+        <div class="work-bar">
+            {% for mode, label in modes.items() %}
+            <label><input type="radio" name="mode" value="{{ mode }}" {% if mode=='serial' %}checked{% endif %}>{{ label }}</label>
+            {% endfor %}
+        </div>
+        <div data-parallel hidden>
+            <p id="mode-guidance"></p>
+            <p>שרתים עם תשתית משותפת ישודרגו בזה אחר זה. כשחסר מידע על התשתית, הביצוע סדרתי. לאחר כשל ראשון נעצרת התחלת שדרוגים נוספים.</p>
+            <div class="campaign-fields">
+                <label>מגבלת שרתים במקביל
+                    <input type="number" name="parallel_limit" min="2" max="{{ max_parallel }}" value="{{ [3,max_parallel]|min }}" disabled required>
+                </label>
+                <label class="campaign-reason">נימוק לביצוע מקבילי
+                    <textarea rows="2" name="reason" minlength="5" maxlength="300" required disabled></textarea>
+                </label>
+            </div>
+            <p class="approval-warning" hidden>מגבלה של יותר מחמישה שרתים במקביל דורשת אישור מנהל נוסף אחרי שלב הניסיון.</p>
+        </div>
+    </fieldset>
+    {% else %}
+    <input type="hidden" name="mode" value="serial">
+    <p>השרתים בכל קבוצה ישודרגו בזה אחר זה.</p>
+    {% endif %}
+    <div class="campaign-save">
+        <output id="campaign-summary" aria-live="polite"></output>
         <button>שמירת קמפיין</button>
     </div>
-    {% else %}<p>נדרשות לפחות שתי טיוטות זמינות במסך האוטומציות.</p>{% endif %}
-</form>
-{% endif %}
-{% set states={'queued':'בתור','draft':'טיוטה','review_required':'נדרשת בדיקה','running':'בתהליך','completed':'הושלם','stopped':'נעצר','stopping':'בעצירה','recovery_required':'נדרש בירור','failed':'נכשל'} %}
-{% for group in groups %}
-<section id="campaign-{{ group.id }}">
-    <header><h2>{{ group.name }}</h2><span>{{group.rows|selectattr('status','equalto','completed')|list|length}} / {{group.rows|length}} הושלמו</span></header>
-    <p><time data-epoch="{{group.starts}}"></time> עד <time data-epoch="{{group.ends}}"></time>
-    {% if group.jira_key %} · שינוי
-    {% if jira_base %}<a href="{{ jira_base }}/browse/{{ group.jira_key }}" rel="noreferrer"><bdi>{{group.jira_key}}</bdi></a>
-    {% else %}<bdi>{{group.jira_key}}</bdi>{% endif %}{% endif %}</p>
-    {% for job in group.rows %}
-        <details class="plan">
-            <summary>{% if loop.first %}שרת ניסיון · {% endif %}<bdi>{{job.server_name}}</bdi> · <bdi>{{job.serial_number}}</bdi> · <bdi>{{job.data}}</bdi> · {{states.get(job.status,job.status)}}</summary>
-            <p dir="auto">{{job.message}}</p>
-            {% if job.plan %}
-            <p><bdi>{{ job.plan.model }}</bdi> · <bdi>{{ job.plan.component or "UCS" }}</bdi> · גרסת מקור <bdi>{{ job.plan.source_version }}</bdi></p>
-            <ol>{% for step in job.plan.steps %}
-                <li>חבילה <bdi>{{ step.package }}</bdi> · גרסת יעד <bdi>{{ step.version }}</bdi></li>
-            {% endfor %}</ol>
-            <p>השפעה על השירות · <bdi>{{ job.plan.outage }}</bdi></p>
-            {% if job.plan_expires_at and job.status == 'draft' %}
-                <p>תוקף התוכנית עד <time data-epoch="{{ job.plan_expires_at }}"></time></p>
-            {% endif %}
-            <details><summary>פרטים טכניים מלאים</summary><pre>{{ job.plan|tojson(indent=2) }}</pre></details>
-            {% endif %}
-            {% if job.status in ['draft','review_required'] and allowed('automation.prepare') and not group.canceled %}
-                <button type="button" data-preview="{{url_for('automations_api.preview',job=job.instance_id)}}">רענון התוכנית מול השרת</button>
-            {% endif %}
-        </details>
-    {% endfor %}
-    {% if group.canceled %}<p>הקמפיין בוטל</p>
-    {% elif group.wave and allowed('automation.execute') %}
-    <div class="work-bar">
-        {% if group.ready %}
-        <form method="post" action="{{url_for('.approve',key=group.id)}}">
-            {% for job in group.wave %}
-            <input type="hidden" name="jobs" value="{{job.instance_id}}">
-            <input type="hidden" name="{{job.instance_id}}" value="{{job.plan_fingerprint}}">
-            {% endfor %}
-            <label><input type="checkbox" required>בדקתי את התוכניות של {{group.wave|map(attribute='serial_number')|join(', ')}}</label>
-            <button>אישור והכנסה לתור</button>
-        </form>
-        {% else %}<p>אישור דורש חלון פעיל, השלמת השלב הקודם, הרשאת כתיבה ותוכניות בתוקף.</p>{% endif %}
-        <form method="post" action="{{url_for('.cancel',key=group.id)}}">
-            <button class="secondary">ביטול המשימות שטרם החלו</button>
-        </form>
-    </div>
+    {% else %}
+    <p>נדרשות לפחות שתי טיוטות זמינות במסך האוטומציות.</p>
     {% endif %}
-</section>
-{% endfor %}
+</form>
+{% endmacro %}
+
+{% macro plan(group, job, trial, selected) %}
+<details class="plan" {% if selected and group.review %}open{% endif %}>
+    <summary>
+        {% if trial %}שרת ניסיון · {% elif selected %}בקבוצה הבאה · {% endif %}
+        <bdi>{{job.server_name}}</bdi> · <bdi>{{job.serial_number}}</bdi> · <bdi>{{job.data}}</bdi> · {{states.get(job.status,job.status)}}
+    </summary>
+    {% if job.message and job.message|lower != job.status %}<p dir="auto">{{ job.message }}</p>{% endif %}
+    {% if group.mode != 'serial' %}
+        {% if job.domains %}
+        <p>תחומי תשתית
+            {% for domain in job.domains %}<bdi>{{domain}}</bdi>{% if not loop.last %} · {% endif %}{% endfor %}
+        </p>
+        {% else %}<p>תחומי התשתית חסרים. השרת ישודרג בנפרד.</p>{% endif %}
+    {% endif %}
+    {% if job.plan %}
+    <p><bdi>{{ job.plan.model }}</bdi> · <bdi>{{ job.plan.component or "UCS" }}</bdi> · גרסת מקור <bdi>{{ job.plan.source_version }}</bdi></p>
+    <ol>{% for step in job.plan.steps %}
+        <li>חבילה <bdi>{{ step.package }}</bdi> · גרסת יעד <bdi>{{ step.version }}</bdi></li>
+    {% endfor %}</ol>
+    <p>השפעה על השירות · <bdi>{{ job.plan.outage }}</bdi></p>
+    {% if job.plan_expires_at and job.status == 'draft' %}
+    <p>תוקף התוכנית עד <time data-epoch="{{ job.plan_expires_at }}"></time></p>
+    {% endif %}
+    <details><summary>פרטים טכניים מלאים</summary><pre>{{ job.plan|tojson(indent=2) }}</pre></details>
+    {% endif %}
+    {% if not group.review and not group.pending and not group.canceled and job.status in ['draft','review_required'] and allowed('automation.prepare') %}
+    <button type="button" data-preview="{{url_for('automations_api.preview',job=job.instance_id)}}">רענון התוכנית מול השרת</button>
+    {% endif %}
+</details>
+{% endmacro %}
+
+{% macro approval(group, trial) %}
+{% set parallel = group.mode != 'serial' %}
+{% set request_manager = parallel and group.parallel_limit > 5 and not trial %}
+{% if group.review %}
+<form class="campaign-approval" method="post" action="{{ url_for('.endorse', key=group.id) }}">
+    <input type="hidden" name="token" value="{{ group.token }}">
+{% else %}
+<form class="campaign-approval" method="post" action="{{ url_for('.approve', key=group.id) }}">
+    {% for job in group.wave %}
+    <input type="hidden" name="jobs" value="{{job.instance_id}}">
+    <input type="hidden" name="{{job.instance_id}}" value="{{job.plan_fingerprint}}">
+    {% endfor %}
+{% endif %}
+    <label>
+        <input type="checkbox" name="confirm" value="yes" required>
+        <span>בדקתי את התוכניות{% if parallel %} ואת מגבלות הביצוע{% endif %} של
+        {% for job in group.wave %}<bdi>{{ job.serial_number }}</bdi>{% if not loop.last %}, {% endif %}{% endfor %}</span>
+    </label>
+    <button>{% if group.review %}אישור מנהל והכנסה לתור{% elif request_manager %}שליחה לאישור מנהל נוסף{% else %}אישור והכנסה לתור{% endif %}</button>
+</form>
+{% endmacro %}
+
+{% block content %}
+<div class="work-screen campaigns">
+    <header><h1>קבוצות שדרוג</h1><a href="{{ url_for('automations.index') }}">הכנת טיוטות ומעקב אחרי ביצוע</a></header>
+    {% if allowed('automation.prepare') %}{{ editor() }}{% endif %}
+    {% for group in groups %}
+    {% set wave_ids = group.wave|map(attribute='instance_id')|list %}
+    {% set trial = group.wave and group.wave[0].wave_no == 0 %}
+    {% set completed = group.rows|selectattr('status','equalto','completed')|list|length %}
+    <section id="campaign-{{ group.id }}" class="campaign">
+        <header>
+            <h2>{{ group.name }}</h2>
+            <span><bdi>{{ completed }} / {{ group.rows|length }}</bdi> הושלמו</span>
+        </header>
+        {% if group.review %}<strong>בקשה לאישור מנהל מאת <bdi>{{group.owner}}</bdi></strong>{% endif %}
+        <p><time data-epoch="{{group.starts}}"></time> עד <time data-epoch="{{group.ends}}"></time>
+        {% if group.jira_key %} · שינוי
+        {% if jira_base %}<a href="{{ jira_base }}/browse/{{ group.jira_key }}" rel="noreferrer"><bdi>{{ group.jira_key }}</bdi></a>
+        {% else %}<bdi>{{group.jira_key}}</bdi>{% endif %}{% endif %}</p>
+        <div class="campaign-summary">
+            <strong>{{ modes.get(group.mode, modes.serial) }}</strong>
+            <span>עד {{ group.wave_size }} שרתים בקבוצה</span>
+            {% if group.mode != 'serial' %}
+            <span>מגבלת ביצוע מקבילי {{ group.parallel_limit }}</span>
+            {% endif %}
+            {% if group.cooldown %}<span>{{ group.cooldown }} דקות המתנה בין קבוצות</span>{% endif %}
+        </div>
+        {% if group.reason %}<p>נימוק · <bdi>{{ group.reason }}</bdi></p>{% endif %}
+        {% for job in group.rows if not group.review or job.instance_id in wave_ids %}
+        {{ plan(group, job, job.wave_no == 0, job.instance_id in wave_ids) }}
+        {% endfor %}
+        {% if group.canceled %}
+        <p>הקמפיין בוטל</p>
+        {% elif group.review %}
+            {% if group.pending and group.wave and allowed('automation.parallel_approve') %}
+            {{ approval(group, trial) }}
+            {% endif %}
+        {% elif group.wave and allowed('automation.execute') %}
+        <div class="work-bar">
+            {% if group.pending %}
+            <p>הקבוצה ממתינה לאישור מנהל נוסף.</p>
+            {% elif group.rows|selectattr('status','in',['failed','recovery_required'])|list %}
+            <p class="work-error">התחלת שדרוגים נוספים נעצרה. יש לבדוק את השרתים שנכשלו או דורשים בירור.</p>
+            {% elif group.rows|selectattr('status','in',['running','queued','stopping'])|list %}
+            <p>השדרוג בתהליך. <a href="{{ url_for('automations.index') }}">מעקב אחרי ביצוע</a></p>
+            {% elif group.wait_until %}
+            <p>ההמתנה מסתיימת ב־<time data-epoch="{{ group.wait_until }}"></time>. <a href="#campaign-{{ group.id }}" data-reload>רענון מצב</a></p>
+            {% elif group.ready and (group.mode == 'serial' or allowed('automation.parallel')) %}
+            {{ approval(group, trial) }}
+            {% else %}
+            <p>אישור דורש חלון פעיל, השלמת השלב הקודם, הרשאת כתיבה ותוכניות בתוקף.</p>
+            {% endif %}
+            <form method="post" action="{{ url_for('.cancel', key=group.id) }}">
+                <button class="secondary">ביטול המשימות שטרם החלו</button>
+            </form>
+        </div>
+        {% endif %}
+    </section>
+    {% endfor %}
 </div>
 {% endblock %}

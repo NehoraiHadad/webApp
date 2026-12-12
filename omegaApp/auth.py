@@ -99,20 +99,25 @@ class DCIMTransport:
         extra_headers = kwargs.pop("headers", {})
 
         for attempt in range(2):
+            headers = {**extra_headers, **self.headers()}
             response = self.session().request(
                 method,
                 self.base + "/" + path.lstrip("/"),
-                headers={**extra_headers, **self.headers()},
+                headers=headers,
                 allow_redirects=False,
                 verify=self.verify,
                 timeout=(4, 25),
                 **kwargs,
             )
-            if response.status_code != 401 or attempt or not read:
-                self.check_response(response)
-                return response
-            with self.lock:
-                self.expires = 0
+            if response.status_code == 401:
+                with self.lock:
+                    # A late response must not invalidate a newer session.
+                    if headers["Authorization"] == f"bearer {self.token}":
+                        self.expires = 0
+                if read and not attempt:
+                    continue
+            self.check_response(response)
+            return response
 
     def asset(self, asset_id, method="GET", **kwargs):
         return self.request(

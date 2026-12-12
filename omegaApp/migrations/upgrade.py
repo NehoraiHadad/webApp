@@ -270,7 +270,52 @@ def linked_operations(db, schema):
     event_engine(db, schema)
 
 
-MIGRATIONS = (baseline, integration_tracking, firmware_delivery, linked_operations)
+def parallel_campaigns(db, _schema):
+    # Keep every existing campaign serial, including already approved waves.
+    add_columns(
+        db,
+        "upgrade_campaigns",
+        {
+            "mode": "TEXT NOT NULL DEFAULT 'serial' CHECK(mode IN ('serial','parallel','auto'))",
+            "parallel_limit": "INTEGER NOT NULL DEFAULT 1 CHECK(parallel_limit BETWEEN 1 AND 20)",
+            "cooldown": "INTEGER NOT NULL DEFAULT 0 CHECK(cooldown BETWEEN 0 AND 1440)",
+            "reason": "TEXT NOT NULL DEFAULT ''",
+            "pending_token": "TEXT",
+            "endorsed_by": "TEXT",
+            "endorsed_token": "TEXT",
+        },
+    )
+    add_columns(
+        db,
+        "campaign_jobs",
+        {
+            "wave_no": "INTEGER NOT NULL DEFAULT 0",
+            "approved_evidence": "TEXT",
+            "finished_at": "INTEGER",
+        },
+    )
+    apply_statements(
+        db,
+        """
+        UPDATE campaign_jobs SET wave_no=1+(position-1)/(
+            SELECT wave_size FROM upgrade_campaigns WHERE id=campaign_jobs.campaign_id
+        ) WHERE position>0;
+        CREATE INDEX IF NOT EXISTS idx_campaign_wave ON campaign_jobs(campaign_id,wave_no,position);
+        CREATE TRIGGER IF NOT EXISTS campaign_finish AFTER UPDATE OF status ON automations
+        WHEN NEW.status='completed' AND OLD.status<>'completed' BEGIN
+            UPDATE campaign_jobs SET finished_at=unixepoch() WHERE instance_id=NEW.instance_id;
+        END;
+        """,
+    )
+
+
+MIGRATIONS = (
+    baseline,
+    integration_tracking,
+    firmware_delivery,
+    linked_operations,
+    parallel_campaigns,
+)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

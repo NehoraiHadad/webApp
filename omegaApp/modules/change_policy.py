@@ -15,7 +15,7 @@ def change_block(db, serial):
 def campaign_block(db, job, now):
     """Re-evaluate the window, previous steps and new incidents at dispatch."""
     item = db.execute(
-        """SELECT c.*, j.position FROM campaign_jobs j JOIN upgrade_campaigns c
+        """SELECT c.*, j.position, j.wave_no FROM campaign_jobs j JOIN upgrade_campaigns c
            ON c.id=j.campaign_id WHERE j.instance_id=?""",
         (job["instance_id"],),
     ).fetchone()
@@ -23,12 +23,23 @@ def campaign_block(db, job, now):
         return None
     if item["canceled"] or not item["starts"] <= now < item["ends"]:
         return "חלון התחזוקה סגור או שהקמפיין בוטל"
+    previous = db.execute(
+        """SELECT max(j.finished_at) AS last_finished,
+                  count(*) FILTER (WHERE a.status!='completed') AS unfinished
+           FROM campaign_jobs j JOIN automations a USING(instance_id)
+           WHERE j.campaign_id=? AND j.wave_no<?""",
+        (item["id"], item["wave_no"]),
+    ).fetchone()
+    if previous["unfinished"]:
+        return "השלב הקודם בקמפיין לא הושלם"
+    if (previous["last_finished"] or 0) + item["cooldown"] * 60 > now:
+        return "זמן ההמתנה בין קבוצות טרם הסתיים"
     if db.execute(
         """SELECT 1 FROM campaign_jobs j JOIN automations a USING(instance_id)
-           WHERE j.campaign_id=? AND j.position<? AND a.status!='completed'""",
-        (item["id"], item["position"]),
+           WHERE j.campaign_id=? AND j.wave_no=? AND a.status NOT IN ('completed','queued')""",
+        (item["id"], item["wave_no"]),
     ).fetchone():
-        return "השלב הקודם בקמפיין לא הושלם"
+        return "הקבוצה נעצרה. יש לבדוק את שאר המשימות לפני אישור חוזר"
     return incident_block(db, job["serial_number"])
 
 
