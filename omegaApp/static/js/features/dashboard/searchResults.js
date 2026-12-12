@@ -6,7 +6,15 @@ for (const target of document.querySelectorAll('.asset-firmware')) {
 }
 
 for (const details of document.querySelectorAll('.asset-results details')) {
-    details.addEventListener('toggle', () => {
-        if (details.open) renderServerContext(details.querySelector('div'), details.dataset.serial);
-    });
+    const container = details.querySelector('div');
+    const showContext = () => {
+        if (!details.open) {
+            container.replaceChildren();
+        } else if (!container.childElementCount) {
+            renderServerContext(container, details.dataset.serial);
+        }
+    };
+    details.addEventListener('toggle', showContext);
+    // The native disclosure can open before this module finishes loading.
+    showContext();
 }

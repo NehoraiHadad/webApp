@@ -41,4 +41,46 @@ module.exports = async function checkIssueEditor(page) {
     await page.keyboard.press('Escape');
     await form.waitFor({state:'hidden'});
     await card.waitFor({state:'visible'});
+    await checkServerHandoff(page);
 };
+
+async function checkServerHandoff(page) {
+    const home = new URL('/', page.url()).href;
+    const serial = 'SRV2023001';
+    const form = page.locator('#issue-form');
+    await page.setViewportSize({width:390, height:844});
+    async function findAsset(count) {
+        await page.goto(home, {waitUntil:'networkidle'});
+        const search = page.locator('#home-search input');
+        await search.fill(serial);
+        await search.press('Enter');
+        await page.locator('details[data-serial="SRV2023001"] summary').click();
+        await page.locator('.server-context h4').filter({hasText:'· ' + count}).waitFor();
+    }
+
+    await findAsset(0);
+    await page.getByText('דיווח תקלה', {exact:true}).click();
+    await page.locator('#new-issue-modal.fade-in').waitFor();
+    assert.equal(await form.locator('[name=serial_number]').inputValue(), serial);
+    await form.locator('[name=server_name]').fill('Web Server Production');
+    await form.locator('[name=location]').fill('Rack-A01');
+    await form.locator('[name=description]').fill('Test storage health');
+    await form.locator('[type=submit]').click();
+    await page.locator('.issue-card').waitFor();
+
+    await findAsset(1);
+    await page.locator('.server-context a').filter({hasText:'Test storage health'}).click();
+    await page.locator('#issue-details-modal.fade-in').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('[data-view=table]').click();
+    const issue = page.locator('#issues-table tr').filter({hasText:serial});
+    await issue.locator('.status-select').selectOption('resolved');
+    await issue.locator('.status-resolved').waitFor();
+
+    await findAsset(0);
+    await page.locator('.firmware-link').click();
+    await page.locator('#modal[open]').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('provider'), 'dell');
+    assert.equal(new URL(page.url()).searchParams.get('serial'), serial);
+    await page.goto(new URL('/issues/', home).href, {waitUntil:'networkidle'});
+}
