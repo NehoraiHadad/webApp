@@ -80,3 +80,16 @@ body:has(.shell-dialog[open]) { overflow: hidden; }
     .asset-search button { padding-inline: .75rem; }
     .asset-search button span { display: none; }
 }
+
+#lookup-status:not(:empty) { margin-top: 1rem; color: var(--text-color-secondary); }
+#lookup-results h3 { font-size: 1.05rem; margin-block: 1rem .25rem; }
+#lookup-results a {
+    display: block;
+    padding: .6rem .3rem;
+    text-align: right;
+    color: var(--link-color);
+    text-decoration: none;
+    border-top: 1px solid var(--border-color);
+    overflow-wrap: anywhere;
+}
+#lookup-results a:hover { background: var(--background-color); }

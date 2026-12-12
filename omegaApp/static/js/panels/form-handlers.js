@@ -37,17 +37,19 @@ function initializeEditForm() {
 function initializeFilterForm() {
     if (filterForm) {
         filterForm.addEventListener("submit", handleFilterSubmit);
-        function clearLinkedRack() {
+        function clearLinkedLocation() {
             const url = new URL(location.href);
-            if (url.searchParams.has('rack') && rackSelect.value !== url.searchParams.get('rack')) {
-                url.searchParams.delete('rack');
-                history.replaceState(history.state, '', url);
+            for (const [name, control] of [['room', roomSelect], ['rack', rackSelect]]) {
+                if (url.searchParams.has(name) && control.value !== url.searchParams.get(name)) {
+                    url.searchParams.delete(name);
+                }
             }
+            if (url.href !== location.href) history.replaceState(history.state, '', url);
         }
-        filterForm.addEventListener('change', clearLinkedRack);
+        filterForm.addEventListener('change', clearLinkedLocation);
         document.getElementById('reset-panels').addEventListener('click', () => {
             filterForm.reset();
-            clearLinkedRack();
+            clearLinkedLocation();
             loadData('room');
             filterInput.focus();
         });

@@ -1,36 +1,19 @@
 """Read local issue and firmware history for a single physical serial number."""
 
-import re
-
 from flask import Blueprint, abort, g, jsonify, request
 
+from ..asset_registry import lookup, refresh_inventory, valid_serial
 from ..db import get_db
 from ..modules.firmware import provider_for
 from ..security import allowed
 
 server_context = Blueprint("server_context", __name__)
-PLACEHOLDERS = {
-    "unknown",
-    "na",
-    "n/a",
-    "none",
-    "null",
-    "undefined",
-    "not available",
-    "not specified",
-    "system serial number",
-    "to be filled by o.e.m.",
-}
 
 
 def serial_from_request():
     values = request.args.getlist("serial")
     serial = values[0].strip() if len(values) == 1 else ""
-    if (
-        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/ -]{0,159}", serial)
-        or serial.lower() in PLACEHOLDERS
-        or not serial.strip("0")
-    ):
+    if not valid_serial(serial):
         abort(400, "נדרש מספר סידורי תקין של שרת אחד")
     return serial
 
@@ -58,7 +41,9 @@ def context():
     if not allowed("app.read") or not allowed("automation.read"):
         abort(403)
     serial = serial_from_request()
+    refresh_inventory()
     db = get_db()
+    identity = lookup(db, serial)
     rows = db.execute(
         """SELECT id, server_name, status, priority, substr(description,1,180) AS description,
                   jira_task_id AS jira_key, CAST(created_at AS TEXT) AS created_at,
@@ -74,6 +59,7 @@ def context():
         del issue["total"]
     return jsonify(
         serial=serial,
+        **({"identity": identity} if identity else {}),
         open_issue_count=count,
         issues=issues,
         upgrades=recent_upgrades(db, serial),

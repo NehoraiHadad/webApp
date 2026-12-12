@@ -6,6 +6,13 @@ from werkzeug.exceptions import Forbidden, ServiceUnavailable, Unauthorized
 from werkzeug.security import check_password_hash
 
 WRITE_PERMISSIONS = {
+    "asset_detail.update_lifecycle": "assets.edit",
+    "events.rules": "app.read",
+    "events.mark_read": "app.read",
+    "handoff.save_note": "handoff.write",
+    "campaigns.create": "automation.prepare",
+    "campaigns.approve": "automation.execute",
+    "campaigns.cancel": "automation.execute",
     "panels.edit": "panels.edit",
     "panels.reserve_route": "panels.reserve",
     "panels.update_dcim": "panels.sync",

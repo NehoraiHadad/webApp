@@ -1,0 +1,81 @@
+{% extends 'base.html' %}
+{% block title %}העברת משמרת · אומגה{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/handoff.css') }}">
+<script type="module" src="{{ url_for('static', filename='js/handoff.js') }}"></script>
+{% endblock %}
+{% block content %}
+<article class="handoff">
+    <header>
+        <div>
+            <h1>העברת משמרת</h1>
+            <p>משמרת <bdi>{{ day }}</bdi> · הופק ב־<bdi>{{ generated }}</bdi> <bdi>{{ timezone }}</bdi></p>
+        </div>
+        <form method="get">
+            <label>תאריך משמרת<input type="date" name="date" value="{{ day }}" max="9999-12-30" required></label>
+            <button class="btn">הצגה</button>
+            <a class="btn btn-secondary" href="{{ url_for('handoff.export_report', date=day) }}">ייצוא CSV</a>
+            <button class="btn btn-secondary" type="button" id="print-shift">הדפסה</button>
+        </form>
+    </header>
+    <section aria-label="צוות המשמרת" class="handoff-team">
+        {% for shift_day, assignment in shifts %}
+        <div>
+            <h2>{{ 'תורנות נבחרת' if loop.first else 'התורנות הבאה' }} · <bdi>{{ shift_day }}</bdi></h2>
+            <strong>{{ assignment.member_name if assignment else 'אין שיבוץ' }}</strong>
+            <bdi dir="ltr">{{ config.ROSTER_SHIFT_START }}–{{ config.ROSTER_SHIFT_END }}</bdi>
+            {% if assignment and assignment.has_conflict %}<p class="urgent">קיימת התנגשות עם אילוץ</p>{% endif %}
+            {% if assignment and assignment.notes %}<p>{{ assignment.notes }}</p>{% endif %}
+        </div>
+        {% endfor %}
+        <a href="{{ url_for('duty_roster.index') }}">ללוח התורנויות</a>
+    </section>
+    <div class="handoff-body">
+        <section aria-labelledby="shift-heading">
+            <h2 id="shift-heading">הערות למשמרת</h2>
+            {% if allowed('handoff.write') %}
+            <form id="note-form" action="{{ url_for('handoff.save_note') }}" method="post">
+                <input type="hidden" name="date" value="{{ day }}">
+                <input type="hidden" name="request_key" value="{{ request_key }}">
+                <label for="handoff-note">הערה לצוות</label>
+                <textarea id="handoff-note" name="body" rows="4" maxlength="2000" required></textarea>
+                <button type="submit" class="btn">הוספת הערה</button>
+                <p role="status"></p>
+            </form>
+            {% endif %}
+            {% for note in notes %}
+            <div class="shift-item">
+                <p><bdi>{{ note.author }}</bdi> · <bdi>{{ note.created }}</bdi></p>
+                <div class="shift-note" dir="auto">{{ note.body }}</div>
+            </div>
+            {% else %}
+            <p>טרם נכתבו הערות למשמרת זו.</p>
+            {% endfor %}
+        </section>
+        <section aria-labelledby="live-heading">
+            <h2 id="live-heading">תמונת מצב בזמן הפקת הדוח</h2>
+            <p>התקלות והשדרוגים משקפים את המצב הנוכחי גם בבחירת משמרת קודמת.</p>
+            <h3><a href="{{ url_for('issues.index') }}">תקלות לטיפול ({{ issues|length }})</a> · בעדיפות גבוהה ({{ urgent }})</h3>
+            {% for issue in issues %}
+            <div class="shift-item">
+                <a href="{{ url_for('issues.index', issue=issue.id) }}"><bdi>{{ issue.jira_task_id or '#' ~ issue.id }} · {{ issue.server_name }}</bdi></a>
+                <span class="{{ 'urgent' if issue.priority == 'high' }}">{{ issue_status[issue.status] }} · {{ priority.get(issue.priority, 'ללא עדיפות') }}</span>
+                <p>{{ issue.description }}</p>
+            </div>
+            {% else %}
+            <p>אין תקלות פתוחות.</p>
+            {% endfor %}
+            <h3><a href="{{ url_for('automations.index', _anchor='upgrade-tracker') }}">שדרוגים במעקב שלי ({{ jobs|length }})</a></h3>
+            {% for job in jobs %}
+            <div class="shift-item">
+                <strong><bdi>{{ job.server_name }}</bdi></strong>
+                <bdi>{{ job.serial_number }}</bdi>
+                <p>{{ sync_status.get(job.sync_status) or job_status.get(job.status, job.status) }}</p>
+            </div>
+            {% else %}
+            <p>אין שדרוגים פעילים או ממתינים לטיפול.</p>
+            {% endfor %}
+        </section>
+    </div>
+</article>
+{% endblock %}

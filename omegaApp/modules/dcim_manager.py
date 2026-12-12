@@ -1,6 +1,6 @@
-
 import requests
 
+from ..asset_registry import observation_session, observe_dcim
 from ..auth import transport
 from .dcim_analyzer import DCIMAnalyzer
 from .dcim_client import DCIMClient
@@ -26,7 +26,14 @@ class DCIMManager:
         if not self.is_available():
             return {"status": "error", "error": "DCIM integration not available"}
 
-        return self.analyzer.analyze_server(server_data)
+        result = self.analyzer.analyze_server(server_data)
+        remote = result.get("dcim_data")
+        if remote and server_data.get("serial"):
+            with observation_session() as db:
+                observe_dcim(
+                    db, remote.get("id"), remote, expected=server_data["serial"]
+                )
+        return result
 
     def analyze_servers(self, servers_data: dict[str, dict]) -> dict:
         """Analyze multiple servers against DCIM"""

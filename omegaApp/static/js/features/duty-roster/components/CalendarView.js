@@ -73,7 +73,7 @@ export class CalendarView {
                  ${assignedMember ? 'has-duty' : ''} 
                  ${isPositiveConstraint ? 'positive-constraint' : ''} 
                  ${negative.length ? 'negative-constraint' : ''} ${className ? ` ${className}` : ''}"
-                 data-date="${dateStr}"
+                 data-date="${dateStr}" data-weekday="${DateUtils.getDayNames()[date.getDay()]}"
                  ${tooltipText ? `title="${escapeText(tooltipText)}"` : ''}>
                 ${isAdjacentMonth ? `<span class="day-number">${date.getDate()}</span>` : `
                 <button type="button" class="day-number edit-assignment" id="edit-duty-${dateStr}"

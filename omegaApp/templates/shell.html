@@ -3,7 +3,12 @@
     ('automations.index', 'אוטומציות', 'שדרוגי קושחה ומעקב אחר ביצוע', 'workflow'),
     ('panels.index', 'פאנלים', 'איתור חיבורים ומסלולים בין מסדים', 'panels'),
     ('issues.index', 'ניהול תקלות', 'פתיחת תקלות ומעקב אחר הטיפול ב־Jira', 'issues'),
-    ('duty_roster.index', 'ניהול תורנויות', 'סידור עבודה, שיבוצים ואילוצים', 'calendar')
+    ('duty_roster.index', 'ניהול תורנויות', 'סידור עבודה, שיבוצים ואילוצים', 'calendar'),
+    ('handoff.index', 'העברת משמרת', 'הערות לתורן הבא ודוח משימות לטיפול', 'handoff'),
+    ('asset_list.index', 'נכסים', 'פרטי חומרה, היסטוריה ומחזור חיים', 'assets'),
+    ('topology.index', 'מפת מסדים', 'מיפוי מיקומי שרתים ופאנלים לפי אולם', 'topology'),
+    ('campaigns.index', 'קבוצות שדרוג', 'תכנון שדרוגים לקבוצת שרתים', 'campaigns'),
+    ('events.index', 'מרכז אירועים', 'אירועים ועדכונים שטרם נקראו', 'bell')
 ] %}
 {% if allowed('logs.read') %}
     {% set sections = sections + [('log_viewer.view_logs', 'הצגת לוגים', 'חיפוש אירועים ובדיקת מצב המערכת', 'logs')] %}
@@ -11,6 +16,12 @@
 
 {% macro icon(name, size=22) %}
     {% set paths = {
+        'moon': 'M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z',
+        'bell': 'M6 10a6 6 0 1 1 12 0v3l2 4H4l2-4z M10 20q2 3 4 0',
+        'assets': 'M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10 M7 5l9 5',
+        'handoff': 'M3 7h17l-4-4m4 4-4 4 M21 17H4l4-4m-4 4 4 4',
+        'topology': 'M9 2h6v6H9z M2 16h6v6H2z M16 16h6v6h-6z M12 8v4 M5 16v-4h14v4',
+        'campaigns': 'M4 3h16v5H4z M4 13h8 M4 18h6 M14 18l2 2 5-6',
         'servers': 'M3 3h18v7H3z M3 14h18v7H3z M6 6.5h1 M6 17.5h1 M13 6.5h5 M13 17.5h5',
         'workflow': 'M3 3h7v7H3z M14 14h7v7h-7z M6.5 10v5q0 2.5 2.5 2.5h5 M11 15l3 2.5-3 2.5 M14 6.5h7 M17.5 3v7',
         'panels': 'M2 4h20v10H2z M6 8v2 M10 8v2 M14 8v2 M18 8v2 M12 14v5 M6 19h12',
@@ -32,6 +43,7 @@
 {% macro asset_search(form_id) %}
     <form id="{{ form_id }}" class="asset-search" method="post" action="{{ url_for('server_manager.search') }}" role="search">
         <select name="type" aria-label="סוג נכס">
+            {% if form_id == 'searchForm' %}<option value="all">הכול</option>{% endif %}
             <option value="server">שרת</option>
             <option value="rack">מסד</option>
         </select>

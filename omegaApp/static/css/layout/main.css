@@ -223,3 +223,9 @@ main {
     .tool-link { padding-block: 1rem; }
     .tool-link h2 { margin-top: .4rem; }
 }
+
+@media (max-width: 680px) {
+    .log-viewer-container .search-form-row { padding: .5rem; }
+    .log-viewer-container .search-form-container { padding: .65rem; }
+    .log-viewer-container .severity-filters { flex-wrap: wrap; gap: .4rem; }
+}

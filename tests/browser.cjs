@@ -70,7 +70,7 @@ async function run() {
         const context = await browser.newContext({httpCredentials:{username:'tester',password}, reducedMotion:'reduce'});
         await context.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort());
         const errors = [];
-        for (const route of ['/','/panels/','/automations/','/duty-roster/','/dashboard','/issues/','/logs']) {
+        for (const route of ['/','/panels/','/automations/','/duty-roster/','/dashboard','/issues/','/logs','/assets/','/events/','/topology/','/campaigns/','/handoff/']) {
             const page = await context.newPage();
             page.on('pageerror', err => errors.push(err.message));
             page.on('response', r => {
@@ -83,11 +83,16 @@ async function run() {
             await page.goto(origin + route, {waitUntil:'networkidle'});
             if (route === '/panels/') await require('./test_panels_browser.cjs')(page);
             if (route === '/duty-roster/') await require('./test_roster_browser.cjs')(page);
+            if (route === '/campaigns/') await require('./test_campaign_browser.cjs')(page, origin);
+            if (route === '/assets/') await require('./test_asset_browser.cjs')(page, origin);
+            if (route === '/events/') await require('./test_events_browser.cjs')(page);
+            if (route === '/topology/') await require('./test_topology_browser.cjs')(page, origin);
             if (route === '/issues/') await require('./test_issues_browser.cjs')(page);
             assert.equal(await page.evaluate(() => typeof Chart),
                 ['/panels/', '/dashboard', '/logs'].includes(route) ? 'function' : 'undefined');
             if (route==='/') {
                 await checkShell(page, origin);
+                await require('./test_shell_browser.cjs')(page);
                 await page.getByRole('button',{name:'פתיחת צ׳אט'}).click();
                 await page.locator('.chat-input').fill('שלום');
                 await page.locator('.send-button').click();
@@ -116,7 +121,7 @@ async function run() {
             await page.close();
         }
         assert.deepEqual(errors,[]);
-        console.log('Seven pages, local resources, charts, keyboard navigation and chat verified.');
+        console.log('Twelve pages, local resources, charts, keyboard navigation and chat verified.');
     } finally {
         if (browser) await browser.close();
         server.kill();

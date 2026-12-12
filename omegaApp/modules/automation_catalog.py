@@ -4,6 +4,7 @@ import logging
 
 from flask import current_app
 
+from ..asset_registry import observation_session, observe
 from . import dell_update, update_firmware_server
 from .dell_inventory import ALIAS, TAG
 from .redfish import RedfishError
@@ -107,6 +108,16 @@ def search_dell(criteria, query):
         }
     if result is None:
         return {"status": "not_found", "response": "לא נמצא שרת Dell מוגדר"}
+    with observation_session() as db:
+        observe(
+            db,
+            result["serial"],
+            "dell",
+            dell_tag=result["serial"],
+            vendor=result["manufacturer"],
+            model=result["model"],
+            hostname=result["name"],
+        )
     return {"status": "success", "data": result, "response": "נמצא שרת Dell"}
 
 
@@ -143,7 +154,20 @@ async def search_server(criteria: str, query: str, provider: str = "ucs") -> dic
 
             return {"status": "not_found", "response": "לא נמצא שרת"}
 
-        return update_firmware_server.lookup_server(criteria, query)
+        result = update_firmware_server.lookup_server(criteria, query)
+        if result["status"] == "success":
+            matches = result["data"]
+            with observation_session() as db:
+                for item in matches if isinstance(matches, list) else [matches]:
+                    observe(
+                        db,
+                        item.get("serial"),
+                        "ucs",
+                        ucs_dn=item.get("dn"),
+                        vendor="Cisco",
+                        hostname=item.get("usr_lbl"),
+                    )
+        return result
     except ValueError:
         return {"status": "invalid", "response": "ערך חיפוש לא תקין"}
     except Exception as error:  # noqa: BLE001 - The SDK exposes vendor-specific failures.

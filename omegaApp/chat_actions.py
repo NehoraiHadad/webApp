@@ -10,6 +10,7 @@ from threading import BoundedSemaphore
 from flask import current_app, g
 
 from .modules.automation_catalog import get_firmware_versions, search_server
+from .modules.chat_operations import asset_state, open_issues, shift_context
 from .modules.dcim_client import AmbiguousAsset, DCIMClient
 from .security import allowed
 
@@ -130,6 +131,42 @@ ACTIONS = {
     action.endpoint: action
     for action in (
         Action(
+            "/handoff/",
+            "shift_context",
+            "app.read",
+            "Current duty assignment, open issue count and my pending upgrades.",
+            obj({}),
+            shift_context,
+            (
+                "name",
+                "date",
+                "start",
+                "end",
+                "active",
+                "conflict",
+                "open_issues",
+                "my_pending_jobs",
+            ),
+        ),
+        Action(
+            "/api/assets",
+            "asset_state",
+            "app.read",
+            "Check inventory and lifecycle status by exact serial or Service Tag.",
+            obj({"serial": TEXT}, ["serial"]),
+            asset_state,
+            ("serial", "hostname", "model", "status", "state"),
+        ),
+        Action(
+            "/issues/list",
+            "open_issues",
+            "app.read",
+            "Open issues sorted by priority. Filter by exact serial if specified.",
+            obj({"serial": TEXT}),
+            open_issues,
+            ("id", "server_name", "priority", "status", "jira_key", "total"),
+        ),
+        Action(
             "/api/dcim/assets/search",
             "find_server",
             "dcim.search",
@@ -236,9 +273,11 @@ async def read_result(action, parameters):
     if not _read_slots.acquire(blocking=False):
         return {"status": "busy", "response": "שירות החיפוש עמוס. אפשר לנסות שוב."}
     app = current_app._get_current_object()
+    username, capabilities = g.username, frozenset(g.capabilities)
 
     def run():
         with app.app_context():
+            g.username, g.capabilities = username, capabilities
             value = action.handler(**parameters)
             return asyncio.run(value) if isawaitable(value) else value
 

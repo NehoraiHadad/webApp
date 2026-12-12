@@ -149,7 +149,7 @@ def sync_firmware(
 
     resolved = _resolve_asset(serial, asset_id)
     current, etag = _read_revision(resolved, serial, name)
-    if asset_id is None and bind_asset is not None:
+    if bind_asset is not None:
         bind_asset(resolved)
     if current == version:
         return resolved

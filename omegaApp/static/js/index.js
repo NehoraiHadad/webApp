@@ -1,8 +1,9 @@
+import { appUrl, fetchJson } from './core/http.js';
 import { initializeSearch } from './search/search-manager.js';
 
 const menu = document.querySelector('#main-nav');
 const toggle = document.querySelector('#menu-toggle');
-const compact = matchMedia('(max-width: 1100px)');
+
 
 function setMenu(open) {
     menu.classList.toggle('is-open', open);
@@ -12,7 +13,7 @@ function setMenu(open) {
 
 setMenu(false);
 toggle.addEventListener('click', () => setMenu(!menu.classList.contains('is-open')));
-compact.addEventListener('change', () => setMenu(false));
+
 for (const type of ['click', 'focusin']) {
     document.addEventListener(type, event => {
         if (!toggle.contains(event.target) && !menu.contains(event.target)) setMenu(false);
@@ -60,3 +61,46 @@ for (const message of document.querySelectorAll('.flash-message')) {
     message.addEventListener('click', () => message.remove());
     setTimeout(() => message.remove(), 8000);
 }
+
+const themeButton = document.querySelector('#theme-toggle');
+const root = document.documentElement;
+themeButton.setAttribute('aria-pressed', String(root.dataset.theme === 'dark'));
+themeButton.addEventListener('click', () => {
+    const dark = root.dataset.theme !== 'dark';
+    root.dataset.theme = dark ? 'dark' : 'light';
+    themeButton.setAttribute('aria-pressed', String(dark));
+    try {
+        localStorage.setItem('omega-theme', root.dataset.theme);
+    } catch { /* Keep this page's choice when storage is unavailable. */ }
+});
+
+const eventsLink = document.querySelector('#event-center');
+function showUnread({unread}) {
+    eventsLink.title = 'מרכז אירועים';
+    const badge = eventsLink.querySelector('span');
+    badge.hidden = !(unread > 0);
+    badge.textContent = unread > 99 ? '99+' : String(unread);
+    eventsLink.setAttribute('aria-label', unread ? `מרכז אירועים, ${unread} טרם נקראו` : 'מרכז אירועים');
+}
+
+let unreadRequest;
+document.addEventListener('events:unread', event => {
+    unreadRequest?.abort();
+    showUnread(event.detail);
+});
+async function refreshUnread() {
+    unreadRequest?.abort();
+    if (document.hidden) return;
+    const controller = new AbortController();
+    unreadRequest = controller;
+    try {
+        const counts = await fetchJson(appUrl('events/unread'), {signal: controller.signal});
+        if (!controller.signal.aborted) showUnread(counts);
+    } catch {
+        if (!controller.signal.aborted) eventsLink.title = 'מספר האירועים לא עודכן';
+    }
+}
+
+refreshUnread();
+document.addEventListener('visibilitychange', refreshUnread);
+setInterval(refreshUnread, 60000);

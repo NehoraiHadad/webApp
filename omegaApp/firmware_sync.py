@@ -10,6 +10,7 @@ import time
 from flask import Blueprint, current_app, g, jsonify
 from werkzeug.exceptions import Conflict, NotFound
 
+from .asset_registry import observe
 from .auth import transport
 from .db import get_db
 from .security import allowed, permissions_for, require_integration_write
@@ -189,6 +190,8 @@ def process_sync(job):
                WHERE instance_id=?""",
             (state, asset_id, next_attempt, int(time.time()), job),
         )
+        if state == "synced":
+            observe(db, row["serial"], "dcim", dcim_id=asset_id)
         audit(db, job, state)
 
 
@@ -202,9 +205,24 @@ def deliver(row):
     ):
         return "conflict", None, 0
 
+    def identity_conflict(db, asset_id):
+        # Check both directions, including an ID previously pinned by a retry.
+        return db.execute(
+            """SELECT 1 FROM assets
+               WHERE (serial=:serial AND (status!='active' OR dcim_id<>:id))
+                  OR (dcim_id=:id AND serial<>:serial) LIMIT 1""",
+            {"serial": row["serial"], "id": asset_id},
+        ).fetchone()
+
+    if identity_conflict(get_db(), row["asset_id"]):
+        return "conflict", None, 0
+
     def bind_asset(asset_id):
         # Persist the verified ID before PATCH, including when its response is lost.
         with get_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if identity_conflict(db, asset_id):
+                raise FirmwareConflict("DCIM ID disagrees with the hardware registry")
             db.execute(
                 "UPDATE firmware_sync SET asset_id=? WHERE instance_id=?",
                 (asset_id, row["instance_id"]),

@@ -22,7 +22,7 @@
     display: grid;
     grid-template-columns: minmax(180px, 1fr) repeat(2, minmax(120px, .4fr)) auto auto auto;
     gap: 10px;
-    background: white;
+    background: var(--background-color-primary);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);
     margin-block: 16px;
@@ -35,7 +35,7 @@
     padding: 8px 12px;
     border: 1px solid var(--border-color);
     color: var(--text-color);
-    background: white;
+    background: var(--background-color-primary);
     border-radius: 8px;
     font: inherit;
     font-size: .94rem;
@@ -99,7 +99,7 @@
         gap: 8px;
         padding: 14px;
         border-radius: var(--radius-lg);
-        background: white;
+        background: var(--background-color-primary);
         border: 1px solid var(--border-color);
     }
     #panels-table tr td {
@@ -122,3 +122,6 @@
     #panels-table td:nth-child(4) { grid-column: 1; grid-row: 1; font-size: 1rem; }
     #panels-table td:nth-child(2), #panels-table td:nth-child(15) { grid-column: 1 / -1; }
 }
+
+[data-theme="dark"] #panels-table tr { background: var(--background-color-primary); }
+[data-theme="dark"] #panels-table tr:hover { background: var(--background-color-secondary); }

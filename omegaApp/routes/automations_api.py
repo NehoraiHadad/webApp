@@ -115,9 +115,10 @@ async def get_firmware_versions_api():
 @bp.get("/list")
 def get_automations():
     jobs = get_db().execute(
-        """SELECT a.*, f.status AS sync_status, f.attempts AS sync_attempts,
+        """SELECT a.*, cj.campaign_id, f.status AS sync_status, f.attempts AS sync_attempts,
                   f.asset_id AS sync_asset
            FROM automations a LEFT JOIN firmware_sync f USING(instance_id)
+           LEFT JOIN campaign_jobs cj USING(instance_id)
            WHERE a.user_id=? AND a.isTracked=1""",
         (g.username,),
     )

@@ -1,0 +1,62 @@
+x-app: &app
+  image: ${OMEGA_IMAGE:-omegaapp:local}
+  build: .
+  init: true
+  env_file:
+    - path: ${OMEGA_ENV_FILE:-./instance/compose.env}
+      required: false
+      format: raw
+  volumes:
+    - data:/data
+  security_opt:
+    - no-new-privileges:true
+
+x-worker: &worker
+  <<: *app
+  profiles: [workers]
+  depends_on:
+    web:
+      condition: service_healthy
+
+services:
+  migrate:
+    <<: *app
+    environment:
+      OMEGA_LOG_FILE: /data/logs/migrate.log
+    command: [flask, --app, omegaApp, init-db]
+  web:
+    <<: *app
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${OMEGA_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health/ready',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+  automation:
+    <<: *worker
+    environment:
+      OMEGA_LOG_FILE: /data/logs/automation.log
+    command: [flask, --app, omegaApp, automation-worker]
+  panels:
+    <<: *worker
+    environment:
+      OMEGA_LOG_FILE: /data/logs/panels.log
+    command: [flask, --app, omegaApp, sync-panel-ports, --watch]
+  inventory:
+    <<: *worker
+    environment:
+      OMEGA_LOG_FILE: /data/logs/inventory.log
+    command: [flask, --app, omegaApp, inventory-worker]
+  jira:
+    <<: *worker
+    profiles: [jira]
+    environment:
+      OMEGA_LOG_FILE: /data/logs/jira.log
+    command: [flask, --app, omegaApp, issues, jira-worker, --watch]
+volumes:
+  data:

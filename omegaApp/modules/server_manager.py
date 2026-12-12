@@ -9,6 +9,7 @@ from flask import (
     url_for,
 )
 
+from ..asset_registry import observation_session, observe_dcim
 from ..logger_manager import LoggerManager
 from .dcim_client import DCIMClient
 from .inventory_fields import number
@@ -199,6 +200,10 @@ def search():
         if not server_manager.is_dev_mode:
             return redirect(url_for("index"))
 
+    if search_type == "server" and servers:
+        with observation_session() as db:
+            for asset_id, item in servers.items():
+                observe_dcim(db, asset_id, item["data"])
     logger.info(
         f"Rendering results with {len(servers) if servers else 0} {search_type}s found"
     )

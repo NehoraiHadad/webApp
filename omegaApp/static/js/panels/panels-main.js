@@ -158,10 +158,14 @@ export async function initializeApp() {
 
         // Initialize remaining application functionality
         const { loadData } = await import('./data-manager.js');
-        const linkedRack = new URLSearchParams(location.search).get('rack')?.trim();
-        if (linkedRack) {
-            elements.rackSelect.add(new Option(linkedRack, linkedRack));
-            elements.rackSelect.value = linkedRack;
+        const query = new URLSearchParams(location.search);
+        for (const [name, control] of [['room', elements.roomSelect], ['rack', elements.rackSelect]]) {
+            const value = query.get(name)?.trim();
+            if (!value) continue;
+            if (![...control.options].some(option => option.value === value)) {
+                control.add(new Option(value, value));
+            }
+            control.value = value;
         }
         await loadData();
 

@@ -6,7 +6,7 @@
 
 .server-card {
     position: relative;
-    background: white;
+    background: var(--background-color-primary);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);
     padding: 18px;
@@ -74,3 +74,9 @@
 }
 .server-card .firmware-link { margin: 0; }
 .firmware-link:hover { background: var(--primary-color); color: white; }
+
+[data-theme="dark"] .server-card-actions { color: var(--link-color); }
+[data-theme="dark"] :is(#serverDashboard, #server-details-modal) .firmware-link {
+    color: var(--link-color);
+    background: var(--background-color-secondary);
+}

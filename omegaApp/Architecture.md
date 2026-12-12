@@ -30,6 +30,14 @@ The server context endpoint reads open issues, Jira keys and the signed-in user'
 
 Both hardware adapters must journal a verified result for the current attempt. Completion atomically enqueues an optional IT Advisor observation keyed by job, serial and component. The exclusive automation worker reconciles the pinned asset before each write and verifies the new value afterwards. Manual retries use that same queue. The hardware job retains its own terminal state. A newer verified observation supersedes pending deliveries for that component.
 
+## Asset and change coordination
+
+Schema version 4 adds a local hardware registry, lifecycle revisions, campaign membership, shift notes and operational events. The registry assigns a UUID to each validated serial. Strong identifiers such as a DCIM ID cannot silently move between serials. Only a complete inventory snapshot can mark an absent asset as missing. [Provider adapters](providers/README.md) fetch optional read-only observations on demand.
+
+Standalone changes and campaign approvals share admission checks. Campaign membership prevents individual dispatch. A campaign orders existing jobs and groups their approval in one transaction per wave. The worker checks eligibility again when it claims a job. Each hardware adapter then revalidates the approved plan. The Jira change key is a reference. Creating a campaign does not create a Jira issue.
+
+Operational events are recorded by SQLite triggers alongside the originating change. Notification rules and read markers belong to the signed-in account. Shift notes are stored by date, while open work on the handoff page reflects current state.
+
 ## Deployment and diagnostics
 
 - The database backup command uses the SQLite online backup API. Upgrade scripts are transactional and versioned. Use matching code and data versions when restoring a deployment.
@@ -37,4 +45,4 @@ Both hardware adapters must journal a verified result for the current attempt. C
 - Enable downstream writes separately after verifying that service's contract. The diagnostics command uses only read operations. The readiness endpoint checks the local database version without sending requests to downstream systems.
 - Application error responses carry a request identifier. Process-specific UTC log files avoid shared rotation. Automation, panel delivery and Jira job records are the source for operational state.
 
-[Install, verify and run the application](../README.md)
+[Install, verify and run the application](../README.md) · [Compose and metrics](../DEPLOYMENT.md)

@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/features/events.css') }}">
+<script type="module" src="{{ url_for('static', filename='js/events.js') }}"></script>
+{% endblock %}
+{% block content %}
+<div id="activity-center">
+    <header>
+        <h1>אירועים והתראות</h1>
+        <button class="btn btn-secondary" id="refresh-events">רענון</button>
+    </header>
+    <div class="activity-grid">
+        <section class="activity-log" aria-label="יומן פעילות">
+            <div class="activity-views">
+                <button type="button" data-view="audit" aria-pressed="true">יומן פעילות</button>
+                <button type="button" data-view="notifications" aria-pressed="false">ההתראות שלי</button>
+                <button type="button" data-view="unread" aria-pressed="false">טרם נקראו <span id="activity-total"></span></button>
+            </div>
+            <div class="activity-tools">
+                <select id="activity-area" aria-label="סינון לפי תחום">
+                    <option value="">כל התחומים</option>
+                    {% for key, area in areas.items() %}
+                    <option value="{{ key }}">{{ area[0] }}</option>
+                    {% endfor %}
+                </select>
+                <button type="button" class="btn btn-secondary" id="read-page" disabled>סימון המוצגות כנקראו</button>
+            </div>
+            <p id="feed-status" role="status"></p>
+            <ol id="activity-list"></ol>
+            <button type="button" class="btn btn-secondary" id="older-events" hidden>אירועים קודמים</button>
+        </section>
+        <form id="event-settings">
+            <fieldset>
+                <legend>על מה לקבל התראה?</legend>
+                {% for key, label in choices.items() %}
+                <label><input type="checkbox" name="rules" value="{{ key }}" {% if key in settings.rules %}checked{% endif %}>{{ label }}</label>
+                {% endfor %}
+            </fieldset>
+            {% if allowed('issues.edit') %}
+            <fieldset>
+                <legend>פתיחת תקלה אוטומטית</legend>
+                <label><input type="checkbox" name="auto_issue" {% if settings.auto_issue %}checked{% endif %}>
+                לפתוח תקלה מקומית בעדיפות גבוהה כאשר שדרוג שלי נכשל או דורש בדיקת מפעיל</label>
+            </fieldset>
+            {% endif %}
+            <button class="btn">שמירת הגדרות</button>
+            <p id="settings-status" role="status"></p>
+        </form>
+    </div>
+</div>
+{% endblock %}

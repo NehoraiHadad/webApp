@@ -55,6 +55,7 @@ def deployment_options():
         "TRUSTED_PROXY_HOPS": env_int("OMEGA_PROXY_HOPS", 0, 0, 8),
         "TRUSTED_HOSTS": env_json("OMEGA_TRUSTED_HOSTS", None),
         "LOG_FILE": os.getenv("OMEGA_LOG_FILE"),
+        "METRICS_ENABLED": env_bool("OMEGA_METRICS_ENABLED", False),
         "DCIM_INVENTORY_SCOPE": os.getenv("DCIM_INVENTORY_SCOPE", ""),
         "DCIM_CONFIRMED_FULL_SCOPE": env_bool("DCIM_CONFIRMED_FULL_SCOPE", False),
         "DCIM_PANEL_CAPACITY_PROPERTY": os.getenv("DCIM_PANEL_CAPACITY_PROPERTY"),

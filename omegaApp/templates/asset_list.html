@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% block title %}ספריית נכסים{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/operations-work.css') }}">
+{% endblock %}
+{% macro link(row) %}<a href="{{ url_for('asset_detail.detail',key=row.asset_id) }}"><bdi>{{ row.serial }}</bdi></a>{% endmacro %}
+{% block content %}
+<div class="work-screen">
+    <header><h1>ספריית נכסים</h1><a href="{{ url_for('topology.index') }}">מפת מסדים</a></header>
+    <form class="work-bar" role="search">
+        <input type="search" name="q" value="{{ query }}" maxlength="256" placeholder="מספר סידורי, שם, דגם, כתובת או מיקום" aria-label="חיפוש נכסים">
+        <button>חיפוש</button>{% if query %}<a href="{{url_for('.index')}}">איפוס</a>{% endif %}
+    </form>
+    {% if metadata.status != 'fresh' %}<p role="status">המלאי הנוכחי אינו זמין במלואו. מוצגות הרשומות השמורות.</p>{% endif %}
+    {% if compared %}
+    <section><h2>השוואת נכסים</h2><div class="work-table"><table>
+        <thead><tr><th>מאפיין</th>{% for a in compared %}<th>{{ link(a) }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for key,label in fields.items() %}
+        <tr {% if compared|map(attribute=key)|unique|list|length > 1 %}class="different"{% endif %}>
+            <th scope="row">{{label}}</th>{% for a in compared %}<td><bdi>{{ a[key] or '—' }}</bdi></td>{% endfor %}
+        </tr>{% endfor %}</tbody>
+    </table></div></section>
+    {% endif %}
+    {% if assets %}
+    <form class="work-panel" id="compare-assets">
+        <input type="hidden" name="q" value="{{query}}"><input type="hidden" name="offset" value="{{offset}}">
+        <div class="work-bar"><h2>שרתים</h2><button disabled>השוואת שרתים</button><output>בחרו בין שניים לארבעה שרתים</output></div>
+        <div class="work-table"><table>
+            <thead><tr><th>בחירה</th><th>מספר סידורי</th><th>שם שרת</th><th>כתובת ניהול</th><th>יצרן ודגם</th><th>מיקום</th><th>מלאי</th></tr></thead>
+            <tbody>{% for row in assets %}
+            <tr><td><input type="checkbox" name="compare" aria-label="השוואת {{ row.serial }}" value="{{ row.asset_id }}" {% if row.asset_id in request.args.getlist('compare') %}checked{% endif %}></td>
+                <td>{{ link(row) }}</td><td>{{ row.hostname or '—' }}</td><td><bdi>{{row.mgmt_ip or '—'}}</bdi></td>
+                <td><bdi>{{row.vendor or ''}} {{row.model or ''}}</bdi></td>
+                <td>{{ row.location.values()|select|join(' · ') or '—' }}</td>
+                <td>{{ {'active':'פעיל','missing':'חסר','conflict':'נדרש בירור'}.get(row.status,row.status) }}</td>
+            </tr>{% endfor %}</tbody>
+        </table></div>
+    </form>
+    <script type="module">
+        const form = document.getElementById('compare-assets');
+        function update() {
+            const count = form.querySelectorAll(':checked').length;
+            form.querySelector('button').disabled = count < 2 || count > 4;
+            form.querySelector('output').textContent = count ? 'נבחרו ' + count + ' מתוך 4' : 'בחרו בין שניים לארבעה שרתים';
+            for (const box of form.querySelectorAll('[name=compare]')) box.disabled = !box.checked && count >= 4;
+        }
+        form.onchange = update;
+        update();
+    </script>
+    {% else %}<p>לא נמצאו נכסים תואמים. הרשומות נוצרות מקובצי המלאי ומזיהוי שרתים בשירותי הניהול.</p>{% endif %}
+    <nav class="work-bar">
+        {% if offset %}<a href="{{url_for('.index', q=query, offset=[0,offset-50]|max)}}">הקודם</a>{% endif %}
+        {% if more %}<a href="{{url_for('.index', q=query, offset=offset+50)}}">הבא</a>{% endif %}
+    </nav>
+</div>
+{% endblock %}

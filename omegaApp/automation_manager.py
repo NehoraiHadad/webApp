@@ -16,6 +16,7 @@ from .automation_journal import record_event
 from .db import get_db
 from .firmware_sync import describe_sync, process_due_sync
 from .modules import dell_update
+from .modules.change_policy import campaign_block, change_block
 from .modules.firmware import ReviewRequired, approval_fingerprint, provider_for
 from .modules.ucs_plan import build_plan
 from .modules.update_firmware_server import inventory_handle
@@ -70,6 +71,25 @@ def allowed_actions(row):
     return actions
 
 
+def validate_start(db, row, kind, supplied):
+    reason = change_block(db, row["serial_number"])
+    if reason:
+        raise Conflict(reason)
+    if (
+        row["automation_type"] != kind
+        or "start" not in allowed_actions(row)
+        or supplied != row["plan_fingerprint"]
+    ):
+        raise Conflict("Automation cannot be started in its current state")
+    busy = db.execute(
+        """SELECT 1 FROM automations WHERE trim(serial_number)=trim(?) COLLATE NOCASE
+              AND status IN ('queued','running','stopping','recovery_required')""",
+        (row["serial_number"],),
+    ).fetchone()
+    if busy:
+        raise Conflict("Another job owns this server")
+
+
 def serialize_job(row):
     data = dict(row)
     data["provider"] = provider_for(row["automation_type"])
@@ -92,6 +112,8 @@ def serialize_job(row):
         )
     data["write_enabled"] = integration_write_allowed(data["provider"])
     data["allowed_actions"] = allowed_actions(row)
+    if data.get("campaign_id") and "start" in data["allowed_actions"]:
+        data["allowed_actions"].remove("start")
     return data
 
 
@@ -209,7 +231,13 @@ class AutomationManager:
                 ),
             )
             record_event(db, job, "preview", message, g.username)
-        return serialize_job(owned_job(db, job))
+        details = dict(owned_job(db, job))
+        campaign = db.execute(
+            "SELECT campaign_id FROM campaign_jobs WHERE instance_id=?", (job,)
+        ).fetchone()
+        if campaign:
+            details["campaign_id"] = campaign["campaign_id"]
+        return serialize_job(details)
 
     def acknowledge(self, job, supplied, attempt, wait_event):
         db = get_db()
@@ -251,19 +279,11 @@ class AutomationManager:
             status = row["status"]
             if operation == "start":
                 require_integration_write(provider_for(row["automation_type"]))
-                if (
-                    row["automation_type"] != kind
-                    or "start" not in allowed_actions(row)
-                    or supplied != row["plan_fingerprint"]
-                ):
-                    raise Conflict("Automation cannot be started in its current state")
-                busy = db.execute(
-                    """SELECT 1 FROM automations WHERE trim(serial_number)=trim(?) COLLATE NOCASE
-                          AND status IN ('queued','running','stopping','recovery_required')""",
-                    (row["serial_number"],),
-                ).fetchone()
-                if busy:
-                    raise Conflict("Another job owns this server")
+                if db.execute(
+                    "SELECT 1 FROM campaign_jobs WHERE instance_id=?", (job,)
+                ).fetchone():
+                    raise Conflict("יש לאשר את המשימה מתוך הקמפיין")
+                validate_start(db, row, kind, supplied)
                 db.execute(
                     "UPDATE automations SET approved_by=? WHERE instance_id=?",
                     (g.username, job),
@@ -288,19 +308,26 @@ class AutomationManager:
             db.execute("BEGIN IMMEDIATE")
             job = db.execute(
                 """SELECT queued.* FROM automations AS queued
+                   LEFT JOIN campaign_jobs AS cj ON cj.instance_id=queued.instance_id
                    WHERE queued.status='queued' AND NOT EXISTS (
                        SELECT 1 FROM automations AS active
                        WHERE active.status IN ('running','stopping','recovery_required')
                          AND trim(active.serial_number)=trim(queued.serial_number) COLLATE NOCASE
                    )
-                   ORDER BY queued.created_at,queued.rowid LIMIT 1"""
+                   ORDER BY COALESCE((SELECT min(base.created_at) FROM campaign_jobs j JOIN automations base
+                       USING(instance_id) WHERE j.campaign_id=cj.campaign_id), queued.created_at),
+                       cj.campaign_id,cj.position,queued.rowid LIMIT 1"""
             ).fetchone()
             if job is None:
                 return False
             provider = provider_for(job["automation_type"])
             account = current_app.config["ACCOUNTS"].get(job["approved_by"])
+            reason = change_block(db, job["serial_number"]) or campaign_block(
+                db, job, time.time()
+            )
             if (
-                job["automation_type"] not in self.automation_types
+                reason
+                or job["automation_type"] not in self.automation_types
                 or not integration_write_allowed(provider)
                 or not account
                 or job["approved_by"] != job["user_id"]
@@ -309,7 +336,10 @@ class AutomationManager:
                 or not job["plan_fingerprint"]
                 or (job["plan_expires_at"] or 0) <= time.time()
             ):
-                message = f"A fresh approved plan and {provider.upper()} write access are required"
+                message = (
+                    reason
+                    or f"A fresh approved plan and {provider.upper()} write access are required"
+                )
                 db.execute(
                     "UPDATE automations SET status='review_required',message=?,plan_fingerprint=NULL,approved_by=NULL WHERE instance_id=?",
                     (message, job["instance_id"]),

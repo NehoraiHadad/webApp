@@ -60,6 +60,7 @@ export function renderJob(form, job, service, refresh) {
     add('הודעה', job.message);
     add('שגיאה', job.error);
     if (job.heartbeat_at) add('עודכן', new Date(job.heartbeat_at * 1000).toLocaleString('he-IL'));
+    if (job.campaign_id) add('קמפיין', 'האישור מתבצע ממסך קמפיינים');
     if (job.plan) addPlan(add, job);
 
     const sync = job.dcim_sync;

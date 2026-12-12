@@ -1,0 +1,143 @@
+{% extends 'base.html' %}
+{% block title %}כרטיס שרת | אומגה{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/asset-detail.css') }}">
+<script type="module" src="{{ url_for('static', filename='js/asset-detail.js') }}"></script>
+{% endblock %}
+{% macro value(field, data) %}
+    {% if data is mapping %}
+        {% for key, label in [('data_center','אתר'),('room','חדר'),('row','שורה'),('rack','מסד'),('u','U')] if data.get(key) %}{{ label }} <bdi>{{ data[key] }}</bdi>{% if not loop.last %} · {% endif %}{% else %}—{% endfor %}
+    {% elif field == 'state' %}
+        {{ states.get(data, 'טרם הוגדר') }}
+    {% elif field == 'status' %}
+        {{ {'active':'קיים במלאי', 'conflict':'סתירה בזיהוי', 'missing':'חסר במלאי'}.get(data, data or '—') }}
+    {% else %}
+        <bdi>{{ data or '—' }}</bdi>
+    {% endif %}
+{% endmacro %}
+{% block content %}
+<div class="asset-page">
+    {% if not asset %}
+    <h1>השרת לא נמצא במלאי</h1>
+    <p>לא נמצאה רשומה למזהה <bdi>{{ key }}</bdi>.</p>
+    <a href="{{ url_for('asset_list.index') }}">חזרה למלאי השרתים</a>
+    {% else %}
+    <a href="{{ url_for('asset_list.index') }}">מלאי השרתים</a>
+    <div class="asset-heading">
+        <div>
+            <h1><bdi>{{ asset.hostname or asset.serial }}</bdi></h1>
+            <p><bdi>{{ asset.vendor or '' }} {{ asset.model or '' }}</bdi> · {{ value('status', asset.status) }}</p>
+        </div>
+        <div class="asset-actions">
+            {% if asset.inventory_seen and asset.status == 'active' %}
+            <a href="{{ url_for('server_dashboard.index', serial=asset.serial) }}">דשבורד</a>
+            {% if asset.location.rack %}
+            <a href="{{ url_for('topology.index', serial=asset.serial) }}">מפת המסד</a>
+            {% endif %}
+            {% endif %}
+            <a href="{{ url_for('issues.index', serial=asset.serial) }}">תקלות בשרת</a>
+            {% if allowed('issues.edit') %}
+            <a href="{{ url_for('issues.index', serial=asset.serial, create=1) }}">דיווח תקלה</a>
+            {% endif %}
+            {% if provider and asset.status == 'active' and lifecycle.state != 'retired' and allowed('automation.read') %}
+            <a class="asset-primary" href="{{ url_for('automations.index', serial=asset.serial, provider=provider) }}">בדיקת קושחה</a>
+            {% endif %}
+        </div>
+    </div>
+    <div class="asset-layout">
+        <div>
+            <section aria-labelledby="asset-identification">
+                <h2 id="asset-identification">זהות ומיקום</h2>
+                <dl>
+                    {% for field in ('serial', 'mgmt_ip', 'location', 'dcim_id', 'ucs_dn', 'dell_tag') %}
+                    {% if asset[field] or field in ('serial','mgmt_ip','location','dcim_id') %}
+                    <dt>{{ labels[field] }}</dt><dd>{{ value(field, asset[field]) }}</dd>
+                    {% endif %}
+                    {% endfor %}
+                    <dt>מזהה נכס</dt><dd><bdi>{{ asset.asset_id }}</bdi></dd>
+                    <dt>עדכון מלאי</dt><dd><time datetime="{{ asset.updated_at }}">{{ asset.updated_at }}</time></dd>
+                </dl>
+            </section>
+            <section aria-labelledby="asset-lifecycle">
+                <div class="asset-heading">
+                    <h2 id="asset-lifecycle">מחזור חיים</h2>
+                    <strong>{{ value('state', lifecycle.state) }}</strong>
+                </div>
+                <dl>
+                    {% for field in fields %}
+                    {% if field != 'retired_on' or lifecycle[field] %}
+                    <dt>{{ labels[field] }}</dt>
+                    <dd>
+                        {{ value(field, lifecycle[field]) }}
+                        {% if field in ('warranty_end', 'eol') %}
+                            {% set tone, text = deadline(lifecycle[field]) %}
+                            <small class="{{ tone }}">{{ text }}</small>
+                        {% endif %}
+                    </dd>
+                    {% endif %}
+                    {% endfor %}
+                </dl>
+                {% if asset.status == 'conflict' %}
+                <p class="soon">יש לפתור את הסתירה בזיהוי השרת לפני שינוי מחזור החיים.</p>
+                {% elif allowed('assets.edit') %}
+                <details>
+                    <summary>עריכת מחזור חיים</summary>
+                    <form id="asset-edit" action="{{ url_for('asset_detail.update_lifecycle', key=asset.asset_id) }}" method="post" data-revision="{{ lifecycle.revision }}">
+                        <label>מצב השרת
+                            <select name="state" required>
+                                <option value="">בחירת מצב</option>
+                                {% for key, label in states.items() %}
+                                <option value="{{ key }}" {% if key == lifecycle.state %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                        {% for field in fields %}
+                        <label>{{ labels[field] }}<input type="date" name="{{ field }}" value="{{ lifecycle[field] or '' }}"></label>
+                        {% endfor %}
+                        <label>הערה לשינוי<textarea name="note" rows="2" maxlength="500"></textarea></label>
+                        <p role="status"></p>
+                        <button class="asset-primary" type="submit">שמירת שינויים</button>
+                    </form>
+                </details>
+                {% endif %}
+            </section>
+            <section aria-labelledby="asset-monitoring">
+                <h2 id="asset-monitoring">ניטור ווירטואליזציה</h2>
+                {% if asset.status == 'active' %}
+                <button id="asset-inspect" type="button" data-id="{{ asset.asset_id }}">קבלת נתונים מהמערכות</button>
+                <div id="asset-telemetry" aria-live="polite"></div>
+                {% else %}
+                <p>נדרשת רשומת מלאי פעילה לזיהוי השרת במערכות הניטור.</p>
+                {% endif %}
+            </section>
+        </div>
+        <section aria-labelledby="asset-timeline">
+            <h2 id="asset-timeline">פעילות ושינויים אחרונים</h2>
+            <ol>
+                {% for event in events %}
+                <li>
+                    <time datetime="{{ event.time }}">{{ event.time }}</time>
+                    {% if event.issue %}
+                    <a href="{{ url_for('issues.index', issue=event.issue) }}">{{ event.title }}</a>
+                    {% else %}
+                    <strong>{{ event.title }}</strong>
+                    {% endif %}
+                    {% if event.detail %}<p dir="auto">{{ event.detail }}</p>{% endif %}
+                    {% for field, change in (event.changes or {}).items() %}
+                    <p>{{ labels.get(field, field) }} ·
+                        {% if change.old %}
+                        <del>{{ value(field, change.old) }}</del> ←
+                        {% endif %}
+                        {{ value(field, change.new) }}
+                    </p>
+                    {% endfor %}
+                </li>
+                {% else %}
+                <li>טרם נרשמה פעילות בשרת.</li>
+                {% endfor %}
+            </ol>
+        </section>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

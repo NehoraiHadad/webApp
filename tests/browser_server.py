@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as root:
     folder = Path(root, "inventory")
     folder.mkdir()
     (folder / "example.json").write_text(
-        '{"192.0.2.1":{"hostname":"demo","model":"sample"}}'
+        '{"192.0.2.1":{"hostname":"demo","model":"PowerEdge R740","serial":"SRV2023001"}}'
     )
     app = create_app(
         {

@@ -20,7 +20,7 @@
     align-items: start;
 }
 .asset-results article {
-    background: white;
+    background: var(--background-color-primary);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);
     padding: 20px;
@@ -50,3 +50,8 @@
 }
 .asset-results button, .asset-links a:hover { color: white; background: var(--primary-color); }
 .asset-results summary { margin-top: 14px; cursor: pointer; font-weight: 600; }
+
+[data-theme="dark"] .asset-links a, [data-theme="dark"] .asset-results .firmware-link {
+    background: var(--background-color-secondary);
+    color: var(--link-color);
+}

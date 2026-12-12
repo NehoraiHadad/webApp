@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}מפת מסדים · אומגה{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/topology.css') }}">
+<script type="module" src="{{ url_for('static', filename='js/topology.js') }}"></script>
+{% endblock %}
+{% block content %}
+<section class="topology" data-source="{{ url_for('topology.data') }}">
+    <header class="map-heading">
+        <div>
+            <h1>מפת מסדים</h1>
+            <p id="map-updated"></p>
+        </div>
+        <button type="button" id="map-refresh" class="btn btn-secondary">רענון נתונים</button>
+    </header>
+    <p id="map-warning" role="alert" hidden></p>
+    <div class="map-controls">
+        <label>חדר<select id="map-room"><option value="">כל החדרים</option></select></label>
+        <label>חיפוש במסדים<input type="search" id="map-query" placeholder="מסד, שרת, פאנל או סריאלי" dir="auto"></label>
+        <label>סינון<select id="map-filter">
+            <option value="">כל המסדים</option>
+            <option value="attention">דורשים בדיקה</option>
+            <option value="conflicts">חפיפה במיקום</option>
+            <option value="power">חסרות מדידות חשמל</option>
+            <option value="panels">כוללים פאנלים</option>
+        </select></label>
+        <label>השוואה למסד<select id="map-compare"><option value="">ללא השוואה</option></select></label>
+        <button type="button" class="btn btn-secondary" id="map-reset">איפוס</button>
+    </div>
+    <p id="map-status" role="status">טוען את מפת המסדים…</p>
+    <div class="map-layout">
+        <nav id="map-list" aria-label="בחירת מסד"></nav>
+        <div id="map-elevations"></div>
+    </div>
+    <p class="map-note">ההספק מחושב לפי ממוצעי השרתים המדווחים. מיקום שרת מציין את יחידת ההתחלה בלבד. חפיפה מצריכה בדיקה מול הציוד בשטח. מקום ללא דיווח עשוי להיות תפוס.</p>
+</section>
+{% endblock %}

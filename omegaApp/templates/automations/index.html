@@ -10,6 +10,7 @@
     <div class="operations-heading">
         <h1>אוטומציות</h1>
         <div class="tools">
+            <a href="{{ url_for('campaigns.index') }}">קמפיינים</a>
             {% for card in cards if card.id in (2, 3) %}
             {% if card.id != 3 or allowed('chat.use') %}
             <button type="button" data-id="{{ card.id }}" title="{{ card.description }}">

@@ -7,6 +7,8 @@ from typing import Any
 
 from flask import current_app
 
+from ..asset_registry import reconcile
+from ..db import get_db
 from ..logger_manager import LoggerManager
 from .dcim_analyzer import DCIMAnalyzer
 from .inventory_fields import normalize
@@ -51,6 +53,7 @@ class ServerDataManager:
                     )
                 if signature != self._signature:
                     rows, sources, diagnostics = {}, {}, []
+                    observations = []
                     for path, _, mtime, _ in sorted(
                         signature, key=lambda item: (item[2], item[0])
                     ):
@@ -59,10 +62,8 @@ class ServerDataManager:
                             parse_constant=self._invalid_constant,
                         )
                         if not isinstance(data, dict):
-                            raise ValueError("Expected inventory object")
-                        modified = datetime.fromtimestamp(
-                            mtime / 1e9, UTC
-                        ).isoformat()
+                            raise TypeError("Expected inventory object")
+                        modified = datetime.fromtimestamp(mtime / 1e9, UTC).isoformat()
                         for key, raw in data.items():
                             if not isinstance(raw, dict):
                                 diagnostics.append(
@@ -85,14 +86,23 @@ class ServerDataManager:
                                 last_updated=modified,
                                 raw_data=raw,
                             )
+                            observations.append(rows[address])
                     duplicates = {
                         key: value for key, value in sources.items() if len(value) > 1
                     }
-                    for address, sources_for_address in duplicates.items():
-                        rows[address]["duplicate_sources"] = sources_for_address
-                    self._snapshot = dict(sorted(rows.items()))
-                    self._signature = signature
-                    self._metadata = {
+                    for row in observations:
+                        if row["mgmt_ip"] in duplicates:
+                            row["duplicate_sources"] = duplicates[row["mgmt_ip"]]
+                    db = get_db()
+                    complete = bool(files) and not diagnostics
+                    nested = db.in_transaction
+                    if nested:
+                        # Never commit an enclosing action or cache uncommitted UUIDs.
+                        reconcile(db, observations, complete=complete)
+                    else:
+                        with db:
+                            reconcile(db, observations, complete=complete)
+                    metadata = {
                         "status": "fresh",
                         "loaded_at": datetime.now(UTC).isoformat(),
                         "oldest_source_at": min(
@@ -108,8 +118,20 @@ class ServerDataManager:
                             len(row["diagnostics"]) for row in rows.values()
                         ),
                     }
+                    ordered = dict(sorted(rows.items()))
+                    if nested:
+                        return ordered, metadata
+                    self._snapshot = ordered
+                    self._signature = signature
+                    self._metadata = metadata
                 return self._snapshot.copy(), self._metadata.copy()
-            except (OSError, ValueError, RecursionError, OverflowError) as exc:
+            except (
+                OSError,
+                TypeError,
+                ValueError,
+                RecursionError,
+                OverflowError,
+            ) as exc:
                 logger.warning("Inventory refresh failed: %s", exc)
                 meta = dict(
                     self._metadata,
@@ -225,7 +247,8 @@ class ServerDataManager:
                 server.update(self.dcim_analyzer.analyze_server(server))
             else:
                 server["dcim_status"] = (
-                    "not_analyzed" if current_app.config.get("DCIM_BASE_URL")
+                    "not_analyzed"
+                    if current_app.config.get("DCIM_BASE_URL")
                     else "not_available"
                 )
                 server["dcim_message"] = ""

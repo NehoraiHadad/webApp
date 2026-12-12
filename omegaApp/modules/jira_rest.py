@@ -49,21 +49,26 @@ def description_adf(text):
     }
 
 
+def server_url(config):
+    base = (config.get("JIRA_SERVER") or "").rstrip("/")
+    parts = urlsplit(base)
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError("Configure an HTTPS Jira server URL")
+    return base
+
+
 class JiraRest:
     def __init__(self, config):
         self.config = config
         self.cloud = config["JIRA_DEPLOYMENT"] == "cloud"
-        self.url = (config.get("JIRA_SERVER") or "").rstrip("/")
-        parts = urlsplit(self.url)
-        if (
-            parts.scheme != "https"
-            or not parts.hostname
-            or parts.username
-            or parts.password
-            or parts.query
-            or parts.fragment
-        ):
-            raise ValueError("Configure an HTTPS Jira server URL")
+        self.url = server_url(config)
         self.platform = "/rest/api/3" if self.cloud else "/rest/api/2"
         self.session = requests.Session()
         token = config.get("JIRA_API_TOKEN")

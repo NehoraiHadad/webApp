@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 import click
-from flask import Blueprint, current_app, jsonify
+from flask import Blueprint, Response, abort, current_app, jsonify
 from flask.cli import with_appcontext
 
 from .db import get_db
@@ -77,8 +77,7 @@ def readiness():
     ), 200 if ready else 503
 
 
-@operations.get("/api/operations/status")
-def operational_status():
+def status_snapshot():
     schema = schema_status()
     result = {"database": schema, "integrations": integration_status()}
     if schema["ready"]:
@@ -118,7 +117,88 @@ def operational_status():
                 "GROUP BY status, phase ORDER BY status, phase"
             )
         ]
-    return jsonify(result)
+    return result
+
+
+@operations.get("/api/operations/status")
+def operational_status():
+    return jsonify(status_snapshot())
+
+
+# Keep labels independent of inventory, user identifiers and remote error text.
+QUEUE_STATES = {
+    "automations": (
+        "draft",
+        "pending",
+        "review_required",
+        "queued",
+        "running",
+        "stopping",
+        "recovery_required",
+        "completed",
+        "failed",
+        "stopped",
+    ),
+    "firmware_sync": (
+        "pending",
+        "syncing",
+        "synced",
+        "failed",
+        "conflict",
+        "superseded",
+    ),
+    "panel_sync": ("pending", "paused", "terminal", "conflict"),
+    "inventory_batches": (
+        "pending",
+        "queued",
+        "processing",
+        "in_progress",
+        "success",
+        "error",
+        "unknown",
+    ),
+    "jira_creations": ("pending", "dispatching", "rejected", "unknown", "linked"),
+}
+
+
+def gauges(snapshot):
+    yield "# HELP omega_schema_ready Schema matches this build (1 if ready)."
+    yield "# TYPE omega_schema_ready gauge"
+    yield f"omega_schema_ready {int(snapshot['database']['ready'])}"
+    for key in ("configured", "write_enabled"):
+        metric = f"omega_integration_{key}"
+        yield f"# HELP {metric} Local {key} setting, independent of network availability."
+        yield f"# TYPE {metric} gauge"
+        for service, settings in snapshot["integrations"].items():
+            yield f'{metric}{{service="{service}"}} {int(settings[key])}'
+    if not snapshot["database"]["ready"]:
+        return
+    yield "# HELP omega_queue_items Number of local records by queue and state."
+    yield "# TYPE omega_queue_items gauge"
+    for queue, states in QUEUE_STATES.items():
+        counts = snapshot["queues"][queue]
+        for state in states:
+            yield f'omega_queue_items{{queue="{queue}",state="{state}"}} {counts.get(state, 0)}'
+        other = sum(count for state, count in counts.items() if state not in states)
+        yield f'omega_queue_items{{queue="{queue}",state="other"}} {other}'
+    yield "# HELP omega_worker_last_seen_timestamp_seconds Last recorded heartbeat in Unix seconds."
+    yield "# TYPE omega_worker_last_seen_timestamp_seconds gauge"
+    for row in snapshot["worker_heartbeats"]:
+        worker, stamp = row["worker"], row["last_seen_at"]
+        if worker in ("ucs", "jira", "inventory", "panel_sync") and type(stamp) is int:
+            yield f'omega_worker_last_seen_timestamp_seconds{{worker="{worker}"}} {stamp}'
+
+
+@operations.get("/metrics")
+def metrics():
+    """Prometheus text format. The operations blueprint requires ops.read."""
+    if current_app.config["METRICS_ENABLED"] is not True:
+        abort(404)
+    return Response(
+        "\n".join(gauges(status_snapshot())) + "\n",
+        content_type="text/plain; version=0.0.4; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @click.command("database-status")

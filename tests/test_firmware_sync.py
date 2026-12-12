@@ -6,6 +6,7 @@ from unittest.mock import ANY, Mock
 import pytest
 import requests
 
+from omegaApp.asset_registry import observe
 from omegaApp.db import get_db
 from omegaApp.firmware_sync import enqueue_sync, process_due_sync, sync_status
 from omegaApp.modules import ita_write
@@ -129,3 +130,20 @@ def test_delivery_rechecks_permissions_and_destination(app, delivery):
         complete("off")
         assert sync_status("off")["status"] == "disabled"
     delivery.assert_not_called()
+
+
+@pytest.mark.parametrize("serial,pinned", [("RACK01", None), ("other", "asset1")])
+def test_registry_mismatch_prevents_write(app, delivery, serial, pinned):
+    def resolve(*args, bind_asset, **kwargs):
+        bind_asset("asset1")
+        pytest.fail("A conflicting DCIM identity was accepted for writing")
+
+    delivery.side_effect = resolve
+    with app.app_context():
+        complete()
+        with get_db() as db:
+            observe(db, serial, "dcim", dcim_id="asset2" if not pinned else "asset1")
+            db.execute("UPDATE firmware_sync SET asset_id=?", (pinned,))
+        assert process_due_sync()
+        assert sync_status("job")["status"] == "conflict"
+        assert delivery.call_count == (0 if pinned else 1)

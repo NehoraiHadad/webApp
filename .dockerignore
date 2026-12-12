@@ -1,0 +1,14 @@
+*
+!pyproject.toml
+!uv.lock
+!omegaApp/
+omegaApp/node_modules
+omegaApp/data
+**/__pycache__
+**/*.pyc
+**/*.env
+**/*.env.*
+**/*.pem
+**/*.key
+**/*.log
+**/*.sqlite*

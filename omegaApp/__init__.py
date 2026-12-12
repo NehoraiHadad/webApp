@@ -107,6 +107,9 @@ def create_app(test_config=None):
     app.cli.add_command(database_status)
     app.cli.add_command(integration_check)
     app.register_blueprint(operations)
+    from . import providers
+
+    providers.register(app)
     register_blueprints(app)
 
     return app

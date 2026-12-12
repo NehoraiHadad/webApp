@@ -30,3 +30,9 @@
     .panel-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
     .panel-actions button { padding: 6px; font-size: .86rem; height: 100%; }
 }
+
+[data-theme="dark"] #filter-form #reset-panels, [data-theme="dark"] #panels-table .edit-btn {
+    background: var(--background-color-secondary);
+    color: var(--link-color);
+}
+[data-theme="dark"] #filter-input::placeholder { color: var(--text-color-secondary); }

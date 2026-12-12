@@ -256,7 +256,21 @@ def firmware_delivery(db, _schema):
     )
 
 
-MIGRATIONS = (baseline, integration_tracking, firmware_delivery)
+def linked_operations(db, schema):
+    from ..asset_registry import migrate as asset_registry
+    from ..modules.event_engine import migrate as event_engine
+    from ..routes.asset_detail import migrate as asset_detail
+    from ..routes.campaigns import migrate as campaigns
+    from ..routes.handoff import migrate as handoff
+
+    asset_registry(db, schema)
+    asset_detail(db, schema)
+    handoff(db, schema)
+    campaigns(db, schema)
+    event_engine(db, schema)
+
+
+MIGRATIONS = (baseline, integration_tracking, firmware_delivery, linked_operations)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

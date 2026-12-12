@@ -27,11 +27,14 @@ module.exports = async function panelTable(page) {
     assert.equal(await page.locator('#panels-table tr').count(), 0);
     await page.locator('#panel-state').selectOption('low');
     await row.waitFor();
-    await page.locator('#reset-panels').click();
+    await Promise.all([
+        page.waitForResponse(response => response.url().endsWith('/panels/get_panels')),
+        page.locator('#reset-panels').click(),
+    ]);
     assert.equal(await page.locator('#panel-state').inputValue(), '');
     const size = page.viewportSize();
     await page.setViewportSize({width: 390, height: 820});
-    assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+    await page.waitForFunction(() => document.body.scrollWidth <= innerWidth, null, {timeout: 2000});
     await page.setViewportSize(size);
     await page.unroute('**/panels/get_panels');
 };

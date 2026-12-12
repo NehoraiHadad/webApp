@@ -14,10 +14,8 @@ class DatabaseError(Exception):
     """Base exception class for database operations"""
 
 
-
 class ConnectionError(DatabaseError):
     """Exception raised for database connection errors"""
-
 
 
 def get_db():
@@ -29,6 +27,9 @@ def get_db():
             check_same_thread=False,
             detect_types=sqlite3.PARSE_DECLTYPES,
         )
+        from .modules.event_engine import install_functions
+
+        install_functions(db)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         g.db = db

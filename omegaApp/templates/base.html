@@ -4,6 +4,11 @@
 <html lang="he" dir="rtl" data-user="{{ g.username }}" data-app-root="{{ request.script_root }}" data-capabilities='{{ g.capabilities | default([]) | list | tojson }}'>
 <head>
     <meta charset="UTF-8">
+    <script>
+        try {
+            if (localStorage.getItem('omega-theme') === 'dark') document.documentElement.dataset.theme = 'dark';
+        } catch { /* The default theme works without browser storage. */ }
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="{{ url_for('static', filename='Ω.jpg') }}">
     <title>{% block title %}{% for endpoint, name, description, symbol in navigation if request.endpoint == endpoint %}{{ name }}{% else %}חיפוש נכסים{% endfor %} · אומגה{% endblock %}</title>
@@ -23,38 +28,50 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/power-consumer.css') }}">
     {% endif %}
     {% block head %}{% endblock %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/core/theme.css') }}">
 </head>
 <body>
     <a href="#main-content" class="skip-link">דילוג לתוכן</a>
     <header class="app-header">
         {% block header %}
         <button id="menu-toggle" type="button" aria-controls="main-nav" aria-expanded="false" aria-label="תפריט ניווט">{{ icon('menu') }}</button>
-        <a class="brand" href="{{ url_for('index') }}"><span aria-hidden="true">Ω</span> אומגה</a>
+        <a class="brand" aria-label="אומגה, עמוד ראשי" href="{{ url_for('index') }}"><span aria-hidden="true">Ω</span><b>אומגה</b></a>
         <nav id="main-nav" aria-label="ניווט ראשי">
             {% for endpoint, name, description, symbol in navigation %}
             <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ name }}</a>
             {% endfor %}
         </nav>
-        <button type="button" id="openSearchBtn" aria-label="חיפוש שרת או מסד" aria-haspopup="dialog"
+        <nav class="quick-nav" aria-label="גישה מהירה">
+            {% for endpoint, name, description, symbol in sections if symbol in ('servers', 'workflow', 'issues', 'handoff', 'assets') %}
+            <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ name }}</a>
+            {% endfor %}
+        </nav>
+        <button type="button" id="openSearchBtn" aria-label="חיפוש נכסים, תקלות ומסדים" aria-haspopup="dialog"
                 aria-controls="searchContainer" aria-keyshortcuts="Control+k Meta+k">
             {{ icon('search', 19) }}<span>חיפוש</span><kbd dir="ltr">Ctrl K</kbd>
         </button>
+        <a id="event-center" href="{{ url_for('events.index') }}" aria-label="מרכז אירועים" title="מרכז אירועים">
+            {{ icon('bell') }}<span hidden></span>
+        </a>
+        <button type="button" id="theme-toggle" aria-label="מצב כהה" title="מצב כהה" aria-pressed="false">{{ icon('moon') }}</button>
         <button type="button" id="open-guide" aria-label="מדריך למערכת" aria-haspopup="dialog" title="מדריך למערכת (Shift + R)">{{ icon('help') }}</button>
         {% endblock %}
     </header>
     <dialog id="searchContainer" class="shell-dialog" aria-labelledby="search-title">
         <div class="dialog-heading">
-            <h2 id="search-title">חיפוש במלאי</h2>
+            <h2 id="search-title">חיפוש במערכת</h2>
             <button type="button" aria-label="סגירת החיפוש">{{ icon('close') }}</button>
         </div>
         {{ asset_search('searchForm') }}
+        <p id="lookup-status" role="status"></p>
+        <div id="lookup-results"></div>
     </dialog>
     <dialog id="app-guide" class="shell-dialog" aria-labelledby="guide-title">
         <div class="dialog-heading">
             <h2 id="guide-title">מדריך לאומגה</h2>
             <button type="button" aria-label="סגירת המדריך">{{ icon('close') }}</button>
         </div>
-        <p>לחיפוש שרת או מסד מכל מסך, לחצו על זכוכית המגדלת או על <kbd dir="ltr">Ctrl + K</kbd>.</p>
+        <p>לחיפוש נכס, תקלה או מסד מכל מסך, לחצו על זכוכית המגדלת או על <kbd dir="ltr">Ctrl + K</kbd>.</p>
         {% for endpoint, name, description, symbol in sections %}
         <a class="guide-link" href="{{ url_for(endpoint) }}">
             {{ icon(symbol) }}<span><strong>{{ name }}</strong>{{ description }}</span>{{ icon('arrow', 18) }}

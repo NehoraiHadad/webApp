@@ -52,3 +52,11 @@
     margin-inline: 6px;
 }
 .table-view button:disabled { cursor: default; opacity: .55; }
+
+[data-theme="dark"] .servers-table :is(th, tr:nth-child(odd)) {
+    background: var(--background-color-secondary);
+}
+[data-theme="dark"] .servers-table tr:hover { background: #294b57; }
+[data-theme="dark"] .dcim-match { color: var(--success-color); }
+[data-theme="dark"] .dcim-differences { color: var(--warning-color); }
+[data-theme="dark"] :is(.dcim-error, .dcim-message) { color: var(--error-color); }

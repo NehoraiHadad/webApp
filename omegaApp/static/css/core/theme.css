@@ -1,0 +1,80 @@
+:root { --link-color: #075f56; }
+
+/* Paper output always uses the light palette. */
+@media screen {
+    html[data-theme="dark"] {
+        color-scheme: dark;
+        --background-color: #0e1c25;
+        --background-color-primary: #172c38;
+        --background-color-secondary: #203a48;
+        --background-color-secondary-blur: #203a48;
+        --text-color: #edf5f6;
+        --text-color-primary: #edf5f6;
+        --text-color-secondary: #bdd1da;
+        --border-color: #425e6d;
+        --link-color: #75e3d2;
+        --primary-color: #10786d;
+        --primary-color-hover: #0c665d;
+        --warning-color: #ffd38c;
+        --error-color: #ff9f9f;
+        --success-color: #68e6b4;
+        --scrollbar-thumb: #7895a3;
+    }
+
+    [data-theme="dark"] :focus-visible { outline-color: #83ecd7; }
+    [data-theme="dark"] .app-header { border-bottom: 1px solid var(--border-color); }
+
+    [data-theme="dark"] :is(
+        .tool-link, .shift-summary, .shell-dialog, .asset-search, .history-menu, .history-menu button,
+        .modal-content, table, .filters-section, .issue-card, .view-btn.active, #sync-jira,
+        .inventory-controls, .inventory-controls > *, .server-card, #inventoryEmpty,
+        .panel-inventory #filter-form, .panel-actions button:not(.btn), #panels-table tbody tr,
+        .roster-calendar, .calendar-day.current-month, .roster-sidebar,
+        .search-form-card, .results-card, .chart-container, .log-container,
+        .result-card, .server-info, .map-controls, .map-controls button,
+        #map-list button, .map-card, .map-item, .map-item.panel, .map-item.overlap
+    ) {
+        background-color: var(--background-color-primary);
+        color: var(--text-color);
+        border-color: var(--border-color);
+    }
+
+    [data-theme="dark"] :is(
+        .tool-icon, .cards-column, .view-switcher, .history-menu button:hover, .history-menu button[aria-current],
+        .calendar-day.adjacent-month, .panel-inventory > .table-wrapper th,
+        .map-items, #map-list button[aria-pressed=true], .dashboard-content .tab-btn:not(.active),
+        .log-viewer-container, .asset-search select
+    ) {
+        background-color: var(--background-color-secondary);
+        color: var(--text-color);
+        border-color: var(--border-color);
+    }
+
+    [data-theme="dark"] :is(
+        .asset-search, #filter-form, .search-form-group, .filters-section, .modal-content, .map-controls
+    ) :is(input:not([type="checkbox"],[type="radio"]), select, textarea) {
+        background: var(--background-color);
+        color: var(--text-color);
+        border-color: var(--border-color);
+    }
+
+    [data-theme="dark"] :is(.tool-icon, .tool-arrow, .guide-link, .shift-assignment svg, .pending-work a,
+        .server-context a, .inventory-controls button, .firmware-link, .server-details-btn, .map-item a,
+        .issues-header a, #clear-issue-filters, .issue-card-title button, .clickable-row button,
+        .history-menu button:first-child, .tab-btn.active, .modal-close, .btn-icon) {
+        color: var(--link-color);
+    }
+
+    [data-theme="dark"] :is(.day-number, .calendar-day.current-month .day-number,
+        .log-viewer-header h2, .search-form-group label, .results-title, .cards-column h3,
+        .issue-card-description, .issue-card-date, .map-gap, .view-btn) {
+        color: var(--text-color);
+    }
+    [data-theme="dark"] .cards-column h3::after { background: var(--background-color-primary); }
+    [data-theme="dark"] .map-flag { color: var(--warning-color); }
+    [data-theme="dark"] input::placeholder,
+    [data-theme="dark"] .chat-input::placeholder { color: var(--text-color-secondary); }
+    [data-theme="dark"] .btn-danger, [data-theme="dark"] .notification.error { background: #a82f38; }
+    [data-theme="dark"] #panels-table tr[data-state="active"] td:nth-child(10) { color: var(--success-color); }
+    [data-theme="dark"] #panels-table tr[data-state="inactive"] td:nth-child(10) { color: var(--warning-color); }
+}

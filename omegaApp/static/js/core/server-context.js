@@ -70,6 +70,11 @@ export async function renderServerContext(container, serial, { issueId, source, 
     section.append(actions);
     try {
         const data = await fetchJson(appUrl('api/server-context?') + new URLSearchParams({ serial: key }));
+        if (data.identity?.asset_id) {
+            const detail = element('a', 'כרטיס שרת');
+            detail.href = appUrl('assets/' + encodeURIComponent(data.identity.asset_id));
+            actions.prepend(detail);
+        }
         const issues = issueList(data, issueId);
         section.prepend(element('h4', 'תקלות פתוחות בשרת · ' + data.open_issue_count));
         if (issues.childElementCount) actions.before(issues);

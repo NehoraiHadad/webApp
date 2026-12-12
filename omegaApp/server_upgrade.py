@@ -1,5 +1,8 @@
+import json
+
 from flask import current_app
 
+from .asset_registry import observe
 from .automation_journal import record_event
 from .db import get_db
 from .firmware_sync import enqueue_sync, process_sync
@@ -93,6 +96,15 @@ class ServerUpgrade:
             )
             record_event(db, instance_id, status, message)
             if status == "completed":
+                plan = json.loads(row["plan_json"])
+                observe(
+                    db,
+                    plan["serial"],
+                    provider,
+                    model=plan.get("model"),
+                    ucs_dn=plan.get("server_dn") if provider == "ucs" else None,
+                    dell_tag=plan["serial"] if provider == "dell" else None,
+                )
                 enqueue_sync(db, row)
             if status == "review_required":
                 db.execute(

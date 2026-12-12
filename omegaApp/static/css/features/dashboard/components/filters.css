@@ -45,3 +45,5 @@
     #vendorSelect { grid-column: 2 / -1; }
     #viewSelect { grid-column: 1 / 3; }
 }
+
+[data-theme="dark"] #searchInput::placeholder { color: var(--text-color-secondary); }

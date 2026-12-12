@@ -1,8 +1,8 @@
 .operations {
-    --ink: #173342;
-    --muted: #526575;
+    --ink: var(--text-color);
+    --muted: var(--text-color-secondary);
     --teal: #0c756c;
-    --line: #d9e3e8;
+    --line: var(--border-color);
     --shadow: 0 3px 8px rgb(23 51 66 / 4%);
     max-width: 1220px;
     margin: auto;
@@ -15,7 +15,7 @@
 .operations [dir=auto] { unicode-bidi: plaintext; }
 .operations :is(button, input, select, textarea) {
     color: var(--ink);
-    background: white;
+    background: var(--background-color-primary);
     font: inherit;
     padding: 8px 14px;
     min-height: 42px;
@@ -31,7 +31,7 @@
     cursor: default;
 }
 .operations button:hover:enabled {
-    background: #f1faf8;
+    background: var(--background-color-secondary);
     border-color: var(--teal);
 }
 .operations button.primary {
@@ -91,7 +91,7 @@
 }
 .operations [data-id=dell] .server-icon { color: #275c91; background: #e7f2ff; }
 #upgrade-tracker {
-    background: white;
+    background: var(--background-color-primary);
     border: 1px solid var(--line);
     border-radius: 12px;
     box-shadow: var(--shadow);
@@ -120,7 +120,7 @@
     font-size: .95rem;
 }
 .operations .job-grid:last-child { border-radius: 0 0 12px 12px; }
-.operations .job-columns { padding-block: 10px; background: #f5f8f9; color: var(--muted); }
+.operations .job-columns { padding-block: 10px; background: var(--background-color-secondary); color: var(--muted); }
 .operations .job-grid small { display: block; text-align: right; color: var(--muted); }
 .operations .completed { color: var(--teal); }
 .operations .attention { color: #984509; }
@@ -133,6 +133,7 @@
     border: none;
     border-radius: 16px;
     color: var(--ink);
+    background: var(--background-color-primary);
     overflow-wrap: anywhere;
     box-shadow: 0 16px 70px #102b3630;
 }
@@ -142,7 +143,7 @@ body:has(.operations dialog[open]) { overflow: hidden; }
     position: sticky;
     top: 0;
     z-index: 1;
-    background: white;
+    background: var(--background-color-primary);
     padding: 14px 24px;
     border-bottom: 1px solid var(--line);
 }
@@ -172,7 +173,7 @@ body:has(.operations dialog[open]) { overflow: hidden; }
     grid-template-columns: minmax(100px, 34%) 1fr;
     gap: 8px 16px;
     padding: 14px;
-    background: #f4f7fa;
+    background: var(--background-color-secondary);
     border-radius: 10px;
     margin: 0;
 }
@@ -201,3 +202,8 @@ body:has(.operations dialog[open]) { overflow: hidden; }
     .operations .tracker-toolbar h2 { width: 100%; }
     .operations #modal-form, .operations .operation-heading { padding: 14px 16px; }
 }
+
+[data-theme=dark] .operations :is(.attention, button.stop, [role=alert]) { color: #ffb880; }
+[data-theme=dark] .operations :is(.completed, .card-arrow) { color: #73dfd3; }
+[data-theme=dark] .operations .active { color: #8fcbff; }
+[data-theme=dark] .operations .warning dl { background: #473822; }

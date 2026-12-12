@@ -261,3 +261,68 @@ def test_ambiguous_asset_lists_identifiers_without_guessing(app, client, monkeyp
     result = client.post("/chat/message", json={"message": "rack"}).json
     assert result["result"]["status"] == "ambiguous"
     assert "A1" in result["message"] and "B2" in result["message"]
+
+
+def test_operational_queries_scope_counts_and_hide_private_fields(
+    app, client, monkeypatch
+):
+    from omegaApp.asset_registry import observe
+    from omegaApp.db import get_db
+
+    with app.app_context(), get_db() as db:
+        observe(db, "TAG1", "ucs", hostname="server", mgmt_ip="sensitive-address")
+        db.execute("""INSERT INTO asset_lifecycle(asset_id,revision,state,note,actor)
+                      SELECT asset_id,1,'maintenance','sensitive-lifecycle','alice' FROM assets""")
+        db.execute("""INSERT INTO shift_notes(shift_date,author,body,request_key)
+                      VALUES(date('now'),'alice','sensitive-handoff','key')""")
+        db.executemany(
+            """INSERT INTO issues(serial_number,server_name,status,description)
+               VALUES (?,'server',?,'sensitive-description')""",
+            [("TAG1", "open"), ("TAG1", "resolved"), ("TAG12", "open")],
+        )
+        db.executemany(
+            """INSERT INTO automations(instance_id,user_id,status,server_name)
+               VALUES (?,?,'running','sensitive-job')""",
+            [("job1", "alice"), ("job2", "bob"), ("job3", "bob")],
+        )
+
+    def ask(intent, endpoint, params):
+        model = planner(monkeypatch, app, intent, endpoint, params)
+        response = client.post("/chat/message", json={"message": "query"})
+        assert response.status_code == 200
+        assert b"sensitive" not in response.data
+        assert model.await_count == 2
+        assert "sensitive" not in str(model.await_args_list)
+        return response.json["result"]
+
+    assert ask("shift_context", "/handoff/", {})["data"]["my_pending_jobs"] == 1
+    client.environ_base["REMOTE_USER"] = "bob"
+    assert ask("shift_context", "/handoff/", {})["data"]["my_pending_jobs"] == 2
+    client.environ_base["REMOTE_USER"] = "reader"
+    assert (
+        ask("asset_state", "/api/assets", {"serial": "tag1"})["data"]["state"]
+        == "maintenance"
+    )
+    assert (
+        ask("asset_state", "/api/assets", {"serial": "unknown"})["status"] == "invalid"
+    )
+    assert len(ask("open_issues", "/issues/list", {"serial": "tag1"})["data"]) == 1
+    assert ask("open_issues", "/issues/list", {"owner": "alice"})["status"] == "invalid"
+
+
+def test_operational_queries_check_capabilities_before_dispatch(app):
+    import asyncio
+
+    from flask import g
+
+    from omegaApp.chat_actions import available, execute
+
+    with app.app_context():
+        g.capabilities = {"chat.use"}
+        for intent, endpoint in [
+            ("shift_context", "/handoff/"),
+            ("asset_state", "/api/assets"),
+            ("open_issues", "/issues/list"),
+        ]:
+            assert available(intent) == []
+            assert asyncio.run(execute(endpoint, {}, intent))["status"] == "error"
