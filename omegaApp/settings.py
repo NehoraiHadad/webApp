@@ -88,6 +88,11 @@ def deployment_options():
         "INVENTORY_DEFERRED_BATCHES": env_bool("INVENTORY_DEFERRED_BATCHES", False),
         "POWER_PRICE_PER_KWH": env_number("POWER_PRICE_PER_KWH", 0.4, 0, 100),
         "POWER_OVERHEAD_FACTOR": env_number("POWER_OVERHEAD_FACTOR", 1.7, 0, 100),
+        "WORK_SYNC_ENABLED": env_bool("WORK_SYNC_ENABLED", False),
+        "WORK_JIRA": env_json("WORK_JIRA", {}),
+        "WORK_DCIM": env_json("WORK_DCIM", {}),
+        "WORK_ASSIGNEES": env_json("WORK_ASSIGNEES", {}),
+        "WORK_USERS": env_json("WORK_USERS", {}),
         "JIRA_WRITE_ENABLED": env_bool("JIRA_WRITE_ENABLED"),
         "JIRA_DEPLOYMENT": os.getenv("JIRA_DEPLOYMENT", "legacy"),
         "JIRA_PROJECT_ID": os.getenv("JIRA_PROJECT_ID"),
@@ -119,6 +124,17 @@ def validate_platform_config(config):
         raise ValueError(
             "UPGRADE_JIRA_APPROVED_STATUSES must be a list of status names"
         )
+    for key in ("WORK_JIRA", "WORK_DCIM", "WORK_ASSIGNEES", "WORK_USERS"):
+        if not isinstance(config[key], dict):
+            raise ValueError(f"{key} must be an object")
+    for key in ("WORK_ASSIGNEES", "WORK_USERS"):
+        mapping = config[key]
+        if (
+            not valid_list(list(mapping.keys()))
+            or not valid_list(list(mapping.values()))
+            or len(set(mapping.values())) != len(mapping)
+        ):
+            raise ValueError(f"{key} must map distinct user IDs one to one")
     properties = config["DCIM_DELL_FIRMWARE_PROPERTIES"]
     if (
         not isinstance(properties, dict)

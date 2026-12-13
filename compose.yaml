@@ -52,6 +52,12 @@ services:
     environment:
       OMEGA_LOG_FILE: /data/logs/inventory.log
     command: [flask, --app, omegaApp, inventory-worker]
+  work:
+    <<: *worker
+    profiles: [work]
+    environment:
+      OMEGA_LOG_FILE: /data/logs/work.log
+    command: [flask, --app, omegaApp, work, worker, --watch]
   jira:
     <<: *worker
     profiles: [jira]

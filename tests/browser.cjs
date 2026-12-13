@@ -70,7 +70,7 @@ async function run() {
         const context = await browser.newContext({httpCredentials:{username:'tester',password}, reducedMotion:'reduce'});
         await context.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort());
         const errors = [];
-        for (const route of ['/','/panels/','/automations/','/duty-roster/','/dashboard','/issues/','/logs','/assets/','/events/','/topology/','/campaigns/','/handoff/']) {
+        for (const route of ['/','/panels/','/automations/','/duty-roster/','/dashboard','/issues/','/logs','/assets/','/events/','/topology/','/campaigns/','/handoff/','/work/']) {
             const page = await context.newPage();
             page.on('pageerror', err => errors.push(err.message));
             page.on('response', r => {
@@ -87,6 +87,7 @@ async function run() {
             if (route === '/assets/') await require('./test_asset_browser.cjs')(page, origin);
             if (route === '/events/') await require('./test_events_browser.cjs')(page);
             if (route === '/topology/') await require('./test_topology_browser.cjs')(page, origin);
+            if (route === '/work/') await require('./test_work_browser.cjs')(page);
             if (route === '/issues/') await require('./test_issues_browser.cjs')(page);
             assert.equal(await page.evaluate(() => typeof Chart),
                 ['/panels/', '/dashboard', '/logs'].includes(route) ? 'function' : 'undefined');
@@ -121,7 +122,7 @@ async function run() {
             await page.close();
         }
         assert.deepEqual(errors,[]);
-        console.log('Twelve pages, local resources, charts, keyboard navigation and chat verified.');
+        console.log('Thirteen pages, local resources, charts, keyboard navigation and chat verified.');
     } finally {
         if (browser) await browser.close();
         server.kill();

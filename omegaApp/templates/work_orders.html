@@ -1,0 +1,161 @@
+{% extends 'base.html' %}
+{% from "shell.html" import icon with context %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/work-orders.css') }}">
+<script type="module" src="{{ url_for('static', filename='js/work-orders.js') }}"></script>
+{% endblock %}
+
+{% set statuses = {'open':'פתוחה', 'in_progress':'בטיפול', 'done':'הושלמה'} %}
+{% set states = {'synced':'מסונכרן', 'pending':'ממתין לסנכרון', 'planned':'בתכנון',
+    'conflict':'סתירה בין המערכות', 'missing':'חסר במקור', 'blocked':'סנכרון חסום', 'uncertain':'נדרש אימות'} %}
+{% set attention = ('conflict', 'blocked', 'uncertain', 'missing') %}
+
+{% macro stamp(epoch) %}
+{% if epoch %}<time data-epoch="{{ epoch }}" dir="auto"></time>{% endif %}
+{% endmacro %}
+
+{% macro comparison(row) %}
+<details class="wo-compare" open>
+    <summary>השוואת גרסאות</summary>
+    <table aria-label="השוואת נתוני המשימה">
+        <thead><tr><th scope="col">שדה</th><th scope="col">Jira</th><th scope="col">DCIM</th></tr></thead>
+        <tbody>
+        {% for field, name in [('title','משימה'), ('assignee','אחריות'), ('status','מצב'), ('serial','מספר סידורי')] %}
+        <tr{% if field in row.conflict_fields %} class="wo-diff"{% endif %}>
+            <th scope="row">{{ name }}</th>
+            {% for view in (row.jira_view, row.dcim_view) %}
+            <td><bdi>{{ (statuses.get(view.status, view.status) if field == 'status' else view[field]) or '—' }}</bdi></td>
+            {% endfor %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% if can_sync and not row.intent %}
+    <form method="post" action="{{ url_for('work.resolve', item_id=row.id) }}">
+        <input type="hidden" name="revision" value="{{ row.revision }}">
+        <fieldset>
+            <legend>איזו גרסה לשמור בשדות שבמחלוקת?</legend>
+            <label><input type="radio" required name="source" value="jira">גרסת Jira</label>
+            <label><input type="radio" required name="source" value="dcim">גרסת DCIM</label>
+        </fieldset>
+        <button class="btn">אישור הגרסה לסנכרון</button>
+        <p role="alert"></p>
+    </form>
+    {% endif %}
+</details>
+{% endmacro %}
+
+{% macro decommission(row) %}
+<details class="wo-plan">
+    <summary>תכנון פירוק שרת</summary>
+    <p>התוכנית תוסיף תתי־משימות לפירוק השרת <bdi>{{ row.serial }}</bdi>. הצוות אחראי לביצוען ולאימות התוצאות.</p>
+    <ol>{% for step in steps %}<li>{{ step }}</li>{% endfor %}</ol>
+    <form method="post" action="{{ url_for('work.plan', item_id=row.id) }}">
+        <input type="hidden" name="revision" value="{{ row.revision }}">
+        <label><input type="checkbox" name="confirm" value="yes" required>בדקתי את זהות השרת ואת שלבי העבודה</label>
+        <button class="btn">יצירת {{ steps|length }} תתי־משימות</button>
+        <p role="alert"></p>
+    </form>
+</details>
+{% endmacro %}
+
+{% macro task(row, child=false) %}
+<div class="wo-task" id="task-{{ row.id }}" data-status="{{ row.status }}"
+     data-mine="{{ (row.mine or false)|int }}" data-attention="{{ (row.state in attention)|int }}"
+     data-search="{{ row.display_user }} {{ row.title }} {{ row.serial }} {{ row.assignee }} {{ row.jira_key }} {{ row.dcim_key }}">
+    <div class="wo-heading">
+        <div class="wo-title">
+            {% if child %}<h3><bdi>{{ row.title }}</bdi></h3>{% else %}<h2><bdi>{{ row.title }}</bdi></h2>{% endif %}
+            <div class="wo-links">
+                {% if row.jira_key %}
+                {% if row.jira_url %}<a href="{{ row.jira_url }}" rel="noreferrer"><bdi>Jira · {{ row.jira_key }}</bdi></a>
+                {% else %}<bdi>Jira · {{ row.jira_key }}</bdi>{% endif %}
+                {% endif %}
+                {% if row.dcim_key %}<bdi>DCIM · {{ row.dcim_key }}</bdi>{% endif %}
+                {% if row.serial %}<a href="{{ url_for('asset_list.index', q=row.serial) }}" title="חיפוש השרת במלאי">{{ icon('servers',16) }}<bdi>{{ row.serial }}</bdi></a>{% endif %}
+            </div>
+        </div>
+        <span class="wo-owner"><span>באחריות</span> <bdi>{{ row.display_user or 'טרם שויך' }}</bdi></span>
+        <span class="wo-status">{{ statuses.get(row.status,row.status) }}</span>
+        <span class="wo-sync" data-state="{{ row.state }}">{{ states.get(row.state,row.state) }}</span>
+    </div>
+    {% if row.message and row.state != 'synced' %}<p class="wo-message">{{ row.message }}</p>{% endif %}
+    {% if row.state == 'conflict' and row.jira_view and row.dcim_view %}{{ comparison(row) }}{% endif %}
+    {% if not child and row.can_plan and can_sync %}{{ decommission(row) }}{% endif %}
+    {% if row.events %}
+    <details class="wo-log">
+        <summary>היסטוריית סנכרון{% if row.updated_at %} · {{ stamp(row.updated_at) }}{% endif %}</summary>
+        {% if can_sync %}<small>רשומה {{ row.id }} · גרסה {{ row.revision }}
+        {% if row.jira_id %} · Jira ID <bdi>{{ row.jira_id }}</bdi>{% endif %}
+        {% if row.dcim_id %} · DCIM ID <bdi>{{ row.dcim_id }}</bdi>{% endif %}</small>{% endif %}
+        <ol>{% for event in row.events %}
+            <li>{{ stamp(event.created_at) }} <bdi>{{ event.actor or 'מערכת' }}</bdi> · {{ event.message }}</li>
+        {% endfor %}</ol>
+    </details>
+    {% elif row.updated_at %}<small>עדכון אחרון {{ stamp(row.updated_at) }}</small>{% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="orders">
+    <header>
+        <div>
+            <h1>פקודות עבודה</h1>
+            <p>משימות ותתי־משימות ב־Jira וב־DCIM</p>
+        </div>
+        {% if requested %}
+        <div class="wo-queue">
+            <span role="status">בקשת סנכרון ממתינה לעיבוד</span>
+            <a href="{{ url_for('work.index') }}">רענון מצב</a>
+        </div>
+        {% elif can_sync %}
+        <form method="post" action="{{ url_for('work.sync') }}">
+            <button class="btn">{{ icon('handoff',18) }}בקשת סנכרון</button>
+            <p role="alert"></p>
+        </form>
+        {% endif %}
+    </header>
+    {% if not enabled %}
+    <p class="wo-notice">סנכרון המשימות כבוי. הפעלת החיבור נעשית בהגדרות המערכת.</p>
+    {% elif not ready %}
+    <p class="wo-notice">חסרות הגדרות לחיבור בין Jira ל־DCIM. יש לבדוק את מיפוי המשימות וההרשאות.</p>
+    {% endif %}
+    {% if last_run %}
+    <p class="wo-run">הרצה אחרונה {{ stamp(last_run.finished_at) }} · {{ last_run.message }}</p>
+    {% endif %}
+    {% if groups %}
+    <div class="wo-filters" role="search" aria-label="סינון פקודות עבודה">
+        <input type="search" id="wo-search" dir="auto" aria-label="חיפוש משימות" placeholder="משימה, אחראי, מזהה או מספר סידורי">
+        <select id="wo-status" aria-label="מצב משימה">
+            <option value="">כל המצבים</option>
+            {% for value, label in statuses.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+        </select>
+        <label><input type="checkbox" id="wo-mine">המשימות שלי</label>
+        <label><input type="checkbox" id="wo-attention">דורש בירור</label>
+        <button type="button" id="wo-clear" class="btn btn-secondary">איפוס סינון</button>
+    </div>
+    <output class="wo-count" aria-live="polite"></output>
+    <p id="wo-no-results" hidden>לא נמצאו משימות התואמות לסינון.</p>
+    {% for group in groups %}
+    <article class="wo-order">
+        {{ task(group) }}
+        {% if group.children %}
+        {% set done = group.children|selectattr('status','equalto','done')|list|length %}
+        <details class="wo-children" open>
+            <summary>תתי־משימות · {{ done }} מתוך {{ group.children|length }} הושלמו
+                <progress max="{{ group.children|length }}" value="{{ done }}" aria-label="התקדמות תתי־משימות"></progress>
+            </summary>
+            {% for child in group.children %}{{ task(child, true) }}{% endfor %}
+        </details>
+        {% endif %}
+    </article>
+    {% endfor %}
+    {% else %}
+    <section class="wo-empty">
+        {{ icon('orders', 34) }}
+        <h2>אין פקודות עבודה להצגה</h2>
+        <p>אחרי הסנכרון יופיעו כאן המשימות מהפרויקט ומתחום העבודה שהוגדרו.</p>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

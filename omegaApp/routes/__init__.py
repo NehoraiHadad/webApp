@@ -3,6 +3,7 @@
 from .. import automations, duty_roster, omega, panel, powerConsumer
 from ..asset_registry import asset_registry
 from ..modules import issues, server_manager
+from ..work.cli import work
 from . import automations_api, chat
 from .asset_detail import asset_detail
 from .asset_list import asset_list
@@ -18,6 +19,7 @@ from .topology import topology
 
 def register_blueprints(app):
     for blueprint in (
+        work,
         omega.bp,
         panel.bp,
         powerConsumer.bp,

@@ -398,7 +398,13 @@ def sync_jira_issues():
     project = default_project()
     if not project:
         abort(400, "Jira project not configured")
-    return jsonify(success=True, synced_issues=synchronize(JiraIntegration(), project))
+    synced = synchronize(JiraIntegration(), project)
+    if current_app.config["WORK_SYNC_ENABLED"] and allowed("work.manage"):
+        from ..work.store import request_sync
+
+        with get_db() as db:
+            request_sync(db, g.username)
+    return jsonify(success=True, synced_issues=synced)
 
 
 @bp.get("/user/info")

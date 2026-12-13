@@ -50,3 +50,9 @@ Operational events are recorded by SQLite triggers alongside the originating cha
 - Application error responses carry a request identifier. Process-specific UTC log files avoid shared rotation. Automation, panel delivery and Jira job records are the source for operational state.
 
 [Install, verify and run the application](../README.md) · [Compose and metrics](../DEPLOYMENT.md)
+
+## Work orders
+
+Schema version 6 stores remote IDs separately from display keys, the last common field values, snapshots of each remote revision, an intent before network mutation, and a per-record audit trail. An exclusive coordinator reads both complete scopes, processes parent orders first and checks both child snapshots before propagating closure. Independent edits merge against the common baseline. Changes to the same field require an explicit decision tied to the observed revisions. Failed or missing reads never authorize deletion. A lost create response is reconciled by correlation marker. Unknown outcomes require inspection before retry.
+
+[Deployment, permissions and recovery](../docs/work-sync.md)

@@ -6,6 +6,9 @@ from werkzeug.exceptions import Forbidden, ServiceUnavailable, Unauthorized
 from werkzeug.security import check_password_hash
 
 WRITE_PERMISSIONS = {
+    "work.sync": "work.manage",
+    "work.plan": "work.manage",
+    "work.resolve": "work.manage",
     "asset_detail.update_lifecycle": "assets.edit",
     "events.rules": "app.read",
     "events.mark_read": "app.read",

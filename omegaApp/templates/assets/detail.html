@@ -36,6 +36,7 @@
             {% endif %}
             {% endif %}
             <a href="{{ url_for('issues.index', serial=asset.serial) }}">תקלות בשרת</a>
+            <a href="{{ url_for('work.index', q=asset.serial) }}">פקודות עבודה בשרת</a>
             {% if allowed('issues.edit') %}
             <a href="{{ url_for('issues.index', serial=asset.serial, create=1) }}">דיווח תקלה</a>
             {% endif %}

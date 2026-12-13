@@ -309,12 +309,19 @@ def parallel_campaigns(db, _schema):
     )
 
 
+def work_orders(db, schema):
+    from ..work.store import migrate
+
+    migrate(db, schema)
+
+
 MIGRATIONS = (
     baseline,
     integration_tracking,
     firmware_delivery,
     linked_operations,
     parallel_campaigns,
+    work_orders,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

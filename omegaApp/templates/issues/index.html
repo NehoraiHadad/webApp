@@ -39,6 +39,7 @@
             </div>
         </div>
         <div class="header-right">
+            <a href="{{ url_for('work.index') }}">פקודות עבודה</a>
             {% if duty %}<a class="duty-link" href="{{ url_for('duty_roster.index') }}">{{ 'בתורנות כעת' if duty.active else 'תורנות היום' }} · {{ duty.name or 'טרם שובץ תורן' }}{% if duty.conflict %} · קיימת התנגשות{% endif %}</a>{% endif %}
             <div id="user-info-root">{{ g.username }}</div>
             {% if can_sync %}<button type="button" id="sync-jira">סנכרון Jira</button>{% endif %}
