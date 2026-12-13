@@ -55,4 +55,8 @@ Operational events are recorded by SQLite triggers alongside the originating cha
 
 Schema version 6 stores remote IDs separately from display keys, the last common field values, snapshots of each remote revision, an intent before network mutation, and a per-record audit trail. An exclusive coordinator reads both complete scopes, processes parent orders first and checks both child snapshots before propagating closure. Independent edits merge against the common baseline. Changes to the same field require an explicit decision tied to the observed revisions. Failed or missing reads never authorize deletion. A lost create response is reconciled by correlation marker. Unknown outcomes require inspection before retry.
 
+The Jira project boundary also applies to optional additional issue types and project-wide scans. Jira's subtask flag defines the two supported levels. Type-specific workflow maps replace the default transitions for those types. New tasks from IT Advisor use the configured creation types.
+
+The planner accepts editable checklists for open synchronized roots, including orders without equipment on a compatible native adapter. Approval records the parent baseline and existing external child IDs. The worker checks both again before publishing. Server retirement also requires an active asset. The asset property adapter always requires a serial.
+
 [Deployment, permissions and recovery](../docs/work-sync.md)

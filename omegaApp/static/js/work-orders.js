@@ -58,10 +58,74 @@ for (const stamp of orders.querySelectorAll('time[data-epoch]')) {
     stamp.textContent = clock.format(date);
 }
 
+function setupPlanner(form) {
+    form.append(document.querySelector('#wo-planner').content.cloneNode(true));
+    const preset = form.elements.namedItem('template');
+    if (form.dataset.server !== '1') preset.querySelector('[value=decommission]').remove();
+    const list = form.querySelector('ol');
+    const add = form.querySelector('.wo-add');
+    const confirmPlan = form.elements.namedItem('confirm');
+    let previous = preset.value;
+    let dirty = false;
+
+    function refresh() {
+        confirmPlan.checked = false;
+        add.disabled = list.children.length >= Number(list.dataset.max);
+        [...list.children].forEach((row, index) => {
+            row.querySelector('input').setAttribute('aria-label', 'שם שלב ' + (index + 1));
+            row.querySelector('select').setAttribute('aria-label', 'אחראי לשלב ' + (index + 1));
+            const remove = row.querySelector('button');
+            remove.setAttribute('aria-label', 'הסרת שלב ' + (index + 1));
+            remove.disabled = list.children.length === 1;
+        });
+    }
+
+    function addStep(title) {
+        const row = document.querySelector('#wo-step').content.firstElementChild.cloneNode(true);
+        row.querySelector('input').value = title;
+        row.querySelector('select').value = form.dataset.owner;
+        row.querySelector('button').addEventListener('click', () => {
+            row.remove();
+            dirty = true;
+            refresh();
+            add.focus();
+        });
+        list.append(row);
+    }
+
+    preset.addEventListener('change', () => {
+        if (dirty && !window.confirm('להחליף את השלבים שערכת בשלבי התבנית?')) {
+            preset.value = previous;
+            return;
+        }
+        previous = preset.value;
+        list.replaceChildren();
+        JSON.parse(preset.selectedOptions[0].dataset.steps).forEach(addStep);
+        dirty = false;
+        refresh();
+    });
+    list.addEventListener('input', () => {
+        dirty = true;
+        confirmPlan.checked = false;
+    });
+    add.addEventListener('click', () => {
+        addStep('');
+        dirty = true;
+        refresh();
+        list.lastElementChild.querySelector('input').focus();
+    });
+    addStep('');
+    refresh();
+}
+
+for (const plan of orders.querySelectorAll('.wo-plan')) {
+    plan.addEventListener('toggle', () => setupPlanner(plan.querySelector('form')), {once:true});
+}
+
 for (const form of orders.querySelectorAll('form')) {
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        const button = form.querySelector('button');
+        const button = event.submitter || form.querySelector('button:not([type=button])');
         if (button.disabled) return;
         const error = form.querySelector('[role=alert]');
         error.textContent = '';

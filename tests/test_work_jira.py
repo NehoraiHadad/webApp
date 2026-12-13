@@ -357,3 +357,74 @@ def test_intent_hook_runs_after_read_checks_before_each_mutation(app, jira_order
             assert writes() == ["POST", "PUT", "POST"]
         finally:
             adapter.close()
+
+
+@pytest.mark.parametrize("jira_orders", ["cloud", "data_center"], indirect=True)
+def test_extended_types_obey_project_and_subtask_metadata(app, jira_orders):
+    root = jira_orders.entry("101", title="Site review", serial="")["fields"]
+    child = jira_orders.entry(
+        "102", title="Update documentation", parent="101", serial=""
+    )["fields"]
+    root["issuetype"]["id"] = "11001"
+    child["issuetype"]["id"] = "11002"
+    del root["customfield_12345"]
+    config = app.config["WORK_JIRA"]
+    with app.app_context():
+        config["additional_types"] = ["11001", "11002"]
+        adapter = JiraOrders(app.config)
+        try:
+            parent, step = adapter.scan()
+            assert parent.serial == "" and step.parent == parent.ref
+            assert (
+                "issuetype IN (10001, 10002, 11001, 11002)"
+                in jira_orders.searches[-1]["jql"][0]
+            )
+        finally:
+            adapter.close()
+        config.pop("additional_types")
+        config["all_types"] = True
+        adapter = JiraOrders(app.config)
+        try:
+            assert len(adapter.scan()) == 2
+            assert jira_orders.searches[-1]["jql"] == [
+                'project = "OPS" ORDER BY key ASC'
+            ]
+            root["project"]["key"] = "OTHER"
+            with pytest.raises(WorkError):
+                adapter.scan()
+            root["project"]["key"] = "OPS"
+            del child["issuetype"]["subtask"]
+            with pytest.raises(WorkError):
+                adapter.scan()
+        finally:
+            adapter.close()
+        for bad in [
+            {"all_types": "true"},
+            {"additional_types": ["11001"]},
+            {"all_types": False, "additional_types": ["bad"]},
+        ]:
+            config.update(bad)
+            with pytest.raises(WorkError):
+                JiraOrders(app.config)
+
+
+def test_workflow_overrides_are_specific_to_the_issue_type(app, jira_orders):
+    fields = jira_orders.entry("101", title="Policy review")["fields"]
+    fields["issuetype"]["id"] = "11001"
+    jira_orders.states["90"] = "done"
+    app.config["WORK_JIRA"].update(
+        all_types=True, transitions_by_type={"11001": {"done": "90"}}
+    )
+    with app.app_context():
+        adapter = JiraOrders(app.config)
+        try:
+            before = adapter.read("101")
+            with pytest.raises(WorkError):
+                adapter.update(before, replace(before, status="in_progress"))
+            completed = adapter.update(before, replace(before, status="done"))
+            assert completed.status == "done"
+            assert [
+                body for method, _, body in jira_orders.calls if method == "POST"
+            ] == [{"transition": {"id": "90"}}]
+        finally:
+            adapter.close()

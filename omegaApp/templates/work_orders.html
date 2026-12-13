@@ -45,16 +45,12 @@
 </details>
 {% endmacro %}
 
-{% macro decommission(row) %}
+{% macro planner(row) %}
 <details class="wo-plan">
-    <summary>תכנון פירוק שרת</summary>
-    <p>התוכנית תוסיף תתי־משימות לפירוק השרת <bdi>{{ row.serial }}</bdi>. הצוות אחראי לביצוען ולאימות התוצאות.</p>
-    <ol>{% for step in steps %}<li>{{ step }}</li>{% endfor %}</ol>
-    <form method="post" action="{{ url_for('work.plan', item_id=row.id) }}">
+    <summary>הוספת תתי־משימות</summary>
+    <form method="post" action="{{ url_for('work.plan', item_id=row.id) }}"
+          data-owner="{{ row.assignee }}" data-server="{{ row.can_decommission|int }}">
         <input type="hidden" name="revision" value="{{ row.revision }}">
-        <label><input type="checkbox" name="confirm" value="yes" required>בדקתי את זהות השרת ואת שלבי העבודה</label>
-        <button class="btn">יצירת {{ steps|length }} תתי־משימות</button>
-        <p role="alert"></p>
     </form>
 </details>
 {% endmacro %}
@@ -81,7 +77,7 @@
     </div>
     {% if row.message and row.state != 'synced' %}<p class="wo-message">{{ row.message }}</p>{% endif %}
     {% if row.state == 'conflict' and row.jira_view and row.dcim_view %}{{ comparison(row) }}{% endif %}
-    {% if not child and row.can_plan and can_sync %}{{ decommission(row) }}{% endif %}
+    {% if not child and row.can_plan and can_sync %}{{ planner(row) }}{% endif %}
     {% if row.events %}
     <details class="wo-log">
         <summary>היסטוריית סנכרון{% if row.updated_at %} · {{ stamp(row.updated_at) }}{% endif %}</summary>
@@ -124,6 +120,35 @@
     <p class="wo-run">הרצה אחרונה {{ stamp(last_run.finished_at) }} · {{ last_run.message }}</p>
     {% endif %}
     {% if groups %}
+    {% if can_sync %}
+    <template id="wo-planner">
+        <label>תבנית עבודה
+            <select name="template">
+                <option value="custom" data-steps='[""]'>תכנון חופשי</option>
+                {% for name, titles in templates.items() %}
+                <option value="site:{{ name }}" data-steps='{{ titles|tojson }}'>{{ name }}</option>
+                {% endfor %}
+                <option value="decommission" data-steps='{{ decommission|tojson }}'>פירוק שרת</option>
+            </select>
+        </label>
+        <p>אפשר לערוך את השלבים והאחראים לפני הסנכרון עם Jira ו־DCIM. ביצוע העבודה באחריות הצוות.</p>
+        <ol data-max="{{ max_steps }}"></ol>
+        <button type="button" class="btn btn-secondary wo-add">הוספת שלב</button>
+        <label><input type="checkbox" name="confirm" value="yes" required>בדקתי את השלבים והאחראים</label>
+        <button type="submit" class="btn">יצירת תתי־משימות</button>
+        <p role="alert"></p>
+    </template>
+    <template id="wo-step">
+        <li><div class="wo-fields">
+            <input type="text" name="step" dir="auto" maxlength="255" placeholder="שם השלב" required>
+            <select name="assignee">
+                <option value="">ללא הקצאה</option>
+                {% for uid, display in people.items() %}<option value="{{ uid }}">{{ display }}</option>{% endfor %}
+            </select>
+            <button type="button" class="btn btn-secondary">הסרה</button>
+        </div></li>
+    </template>
+    {% endif %}
     <div class="wo-filters" role="search" aria-label="סינון פקודות עבודה">
         <input type="search" id="wo-search" dir="auto" aria-label="חיפוש משימות" placeholder="משימה, אחראי, מזהה או מספר סידורי">
         <select id="wo-status" aria-label="מצב משימה">

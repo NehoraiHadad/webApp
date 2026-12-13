@@ -21,18 +21,10 @@ from ..modules.jira_rest import server_url
 from ..security import allowed
 from .engine import lock
 from .merge import conflicts
-from .store import active, change, event, get, insert, request_sync
+from .planning import DECOMMISSION, MAX_STEPS, build_plan, can_decommission, plannable
+from .store import change, event, get, insert, request_sync
 
 work = Blueprint("work", __name__, url_prefix="/work")
-STEPS = (
-    "אימות המספר הסידורי, הבעלות ומיקום השרת בארון",
-    "אישור חלון השינוי ובדיקת תלות בשירותים ובשרתי גיבוי",
-    "אימות גיבוי, פינוי עומסי עבודה ואישור בעל השירות",
-    "תיעוד החיבורים, הפאנלים ויציאות הרשת לפני הניתוק",
-    "אישור כיבוי, ניתוק ופירוק פיזי בידי הצוות המורשה",
-    "עדכון מצאי, פינוי המיקום והיציאות ותיעוד הטיפול במדיה",
-    "בדיקת שירותים לאחר השינוי ואישור סופי ב־Jira וב־DCIM",
-)
 
 
 def configured():
@@ -45,21 +37,6 @@ def can_manage():
         allowed("work.manage")
         and configured()
         and current_app.config["WORK_SYNC_ENABLED"]
-    )
-
-
-def plannable(db, item):
-    return bool(
-        item["parent_id"] is None
-        and item["state"] == "synced"
-        and item["status"] != "done"
-        and item["serial"]
-        and item["jira_id"]
-        and item["dcim_id"]
-        and active(db, item["serial"])
-        and not db.execute(
-            "SELECT 1 FROM work_items WHERE parent_id=?", (item["id"],)
-        ).fetchone()
     )
 
 
@@ -84,7 +61,7 @@ def index():
             conflict_fields=conflicts(item),
             mine=bool(identity and item["assignee"] == identity),
             jira_url=f"{base}/browse/{key}" if key and base else None,
-            can_plan=can_manage() and plannable(db, item),
+            can_plan=can_manage() and plannable(item),
             jira_view=json.loads(item["jira_snapshot"] or "null"),
             dcim_view=json.loads(item["dcim_snapshot"] or "null"),
             children=[],
@@ -97,10 +74,15 @@ def index():
             groups[item["id"]] = item
         else:
             groups[item["parent_id"]]["children"].append(item)
+    for item in groups.values():
+        item["can_decommission"] = item["can_plan"] and can_decommission(db, item)
     return render_template(
         "work_orders.html",
         groups=list(groups.values()),
-        steps=STEPS,
+        templates=config["WORK_TEMPLATES"],
+        decommission=DECOMMISSION,
+        max_steps=MAX_STEPS,
+        people={uid: users.get(uid, uid) for uid in config["WORK_ASSIGNEES"]},
         requested=bool(db.execute("SELECT requested FROM work_control").fetchone()[0]),
         ready=configured(),
         enabled=config["WORK_SYNC_ENABLED"],
@@ -170,24 +152,23 @@ def plan(item_id):
         abort(400, "נדרש אישור ליצירת תתי־משימות")
     with edit() as db:
         row = locked(db, item_id)
-        if not plannable(db, row):
-            raise Conflict("נדרשת משימה פתוחה ומסונכרנת לשרת פעיל ללא תתי־משימות")
-        for number, step in enumerate(STEPS, 1):
+        steps, origin = build_plan(db, row, request.form)
+        for title, assignee in steps:
             key = insert(
                 db,
-                title=f"{number}. {step} · {row['serial']}",
+                title=title,
                 serial=row["serial"],
                 parent_id=item_id,
-                assignee=row["assignee"],
+                assignee=assignee,
                 state="planned",
-                plan_origin=row["baseline"],
+                plan_origin=origin,
             )
-            event(db, key, "תוכננה תת־משימה לפירוק שרת", g.username)
+            event(db, key, "תוכננה תת־משימה", g.username)
         change(
             db,
             item_id,
             actor=g.username,
-            message="אושרה תוכנית פירוק. ממתינים לאימות מול שתי המערכות",
+            message=f"מספר שלבים שאושרו לסנכרון · {len(steps)}",
             state="pending",
         )
         request_sync(db, g.username)

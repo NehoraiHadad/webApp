@@ -16,8 +16,9 @@ from .jira import JiraOrders
 from .merge import SIDES, Directory, Diverged, field_values, merge, snapshot
 from .model import Task, WorkError
 from .pairing import ambiguous
+from .planning import approved
 from .property import PropertyOrders
-from .store import active, change, encode, event, get, insert
+from .store import change, encode, event, get, insert
 
 
 def lock():
@@ -239,21 +240,7 @@ def reconcile(db, adapters, directory, row, both, index):
         and parent["serial"].casefold() != fields["serial"].casefold()
     ):
         raise WorkError("המספר הסידורי שונה מזה של משימת האב")
-    if (
-        row["plan_origin"]
-        and not all(both.values())
-        and (
-            not parent
-            or parent["state"] != "synced"
-            or parent["status"] == "done"
-            or parent["baseline"] != row["plan_origin"]
-            or not active(db, fields["serial"])
-            or db.execute(
-                "SELECT 1 FROM work_items WHERE parent_id=? AND plan_origin IS NULL",
-                (parent["id"],),
-            ).fetchone()
-        )
-    ):
+    if row["plan_origin"] and not all(both.values()) and not approved(db, row, parent):
         raise WorkError("נדרש אימות משימת האב והאחראי לפני פרסום התוכנית")
     waiting = fields["status"] == "done" and unfinished(db, row, index)
     if waiting and all(both.values()):

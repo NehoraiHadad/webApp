@@ -93,6 +93,7 @@ def deployment_options():
         "WORK_DCIM": env_json("WORK_DCIM", {}),
         "WORK_ASSIGNEES": env_json("WORK_ASSIGNEES", {}),
         "WORK_USERS": env_json("WORK_USERS", {}),
+        "WORK_TEMPLATES": env_json("WORK_TEMPLATES", {}),
         "JIRA_WRITE_ENABLED": env_bool("JIRA_WRITE_ENABLED"),
         "JIRA_DEPLOYMENT": os.getenv("JIRA_DEPLOYMENT", "legacy"),
         "JIRA_PROJECT_ID": os.getenv("JIRA_PROJECT_ID"),
@@ -124,9 +125,12 @@ def validate_platform_config(config):
         raise ValueError(
             "UPGRADE_JIRA_APPROVED_STATUSES must be a list of status names"
         )
+    from .work.planning import validate_templates
+
+    validate_templates(config["WORK_TEMPLATES"])
     for key in ("WORK_JIRA", "WORK_DCIM", "WORK_ASSIGNEES", "WORK_USERS"):
         if not isinstance(config[key], dict):
-            raise ValueError(f"{key} must be an object")
+            raise ValueError(f"{key} must be an object")  # noqa: TRY004 - invalid JSON setting
     for key in ("WORK_ASSIGNEES", "WORK_USERS"):
         mapping = config[key]
         if (

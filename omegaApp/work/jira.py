@@ -21,6 +21,12 @@ def _id(value):
     return str(value)
 
 
+def _transitions(mapping):
+    if not isinstance(mapping, dict) or set(mapping) - set(STATUS.values()):
+        raise WorkError("מיפוי מעברי Jira אינו תקין")
+    return {state: _id(value) for state, value in mapping.items()}
+
+
 def _text(value):
     if not isinstance(value, str) or not value.strip() or not value.isprintable():
         raise WorkError("שדה טקסט ב־Jira חסר או אינו תקין")
@@ -57,18 +63,31 @@ class JiraOrders:
         self.project_field = "id" if self.project.isdigit() else "key"
         self.root = _id(settings.get("type"))
         self.child = _id(settings.get("subtask_type"))
+        additional = settings.get("additional_types", [])
+        self.all_types = settings.get("all_types", False)
+        if (
+            type(self.all_types) is not bool
+            or not isinstance(additional, list)
+            or (self.all_types and additional)
+        ):
+            raise WorkError("יש לבחור סוגי משימות נוספים או סריקה של כל סוגי הפרויקט")
+        self.types = tuple(
+            dict.fromkeys([self.root, self.child, *map(_id, additional)])
+        )
         self.serial = settings.get("serial_field", "")
-        transitions = settings.get("transitions", {})
+        overrides = settings.get("transitions_by_type", {})
         if (
             not re.fullmatch(r"[A-Z][A-Z0-9_]{0,40}|[1-9][0-9]{0,24}", self.project)
             or self.root == self.child
             or not isinstance(self.serial, str)
             or (self.serial and not re.fullmatch(r"customfield_[0-9]+", self.serial))
-            or not isinstance(transitions, dict)
-            or set(transitions) - set(STATUS.values())
+            or not isinstance(overrides, dict)
         ):
             raise WorkError("הגדרות WORK_JIRA אינן תקינות")
-        self.transitions = {state: _id(v) for state, v in transitions.items()}
+        self.transitions = _transitions(settings.get("transitions", {}))
+        self.transitions_by_type = {
+            _id(kind): _transitions(mapping) for kind, mapping in overrides.items()
+        }
         self.fields = "project,issuetype,parent,summary,status,updated,assignee,labels"
         if self.serial:
             self.fields += "," + self.serial
@@ -91,11 +110,19 @@ class JiraOrders:
             fields = item["fields"]
             kind = fields["issuetype"]
             issue_type = _id(kind["id"])
-            child = issue_type == self.child
+            # Only the two creation defaults have a known hierarchy without
+            # metadata. Additional types must declare their Jira subtask flag.
+            default = (
+                issue_type == self.child
+                if issue_type in (self.root, self.child)
+                else None
+            )
+            child = kind.get("subtask", default)
             if (
                 str(fields["project"][self.project_field]) != self.project
-                or issue_type not in {self.root, self.child}
-                or kind.get("subtask", child) is not child
+                or (not self.all_types and issue_type not in self.types)
+                or type(child) is not bool
+                or (default is not None and child != default)
             ):
                 raise WorkError("המשימה אינה בפרויקט או בסוג המשימות שהוגדרו ב־Jira")
             ref = _id(item["id"])
@@ -104,7 +131,7 @@ class JiraOrders:
                 raise WorkError("מפתח משימת Jira אינו תקין")
             # Cloud can populate parent with an epic on a non-subtask.
             parent = _id(fields["parent"]["id"]) if child else ""
-            serial = fields[self.serial] if self.serial else ""
+            serial = fields.get(self.serial) if self.serial else ""
             if serial not in (None, "") and not valid_serial(serial):
                 raise WorkError("המספר הסידורי ב־Jira אינו תקין")
             assignee = fields["assignee"]
@@ -126,7 +153,9 @@ class JiraOrders:
             raise WorkError("חסרים שדות בתשובת Jira עבור משימה") from exc
 
     def _search(self, marker=""):
-        jql = f"project = {quoted(self.project)} AND issuetype IN ({self.root}, {self.child})"
+        jql = f"project = {quoted(self.project)}"
+        if not self.all_types:
+            jql += f" AND issuetype IN ({', '.join(self.types)})"
         if marker:
             jql += " AND labels = " + quoted(marker)
         params = {
@@ -184,13 +213,15 @@ class JiraOrders:
         return self._search()
 
     def read(self, ref):
+        return self._read_typed(ref)[0]
+
+    def _read_typed(self, ref):
         path = self.issue + "/" + _id(ref)
-        task = self._task(
-            self.rest.request("GET", path, params={"fields": self.fields})
-        )
+        item = self.rest.request("GET", path, params={"fields": self.fields})
+        task = self._task(item)
         if task.ref != str(ref):
             raise WorkError("זהות המשימה ב־Jira השתנתה")
-        return task
+        return task, _id(item["fields"]["issuetype"]["id"])
 
     def _changes(self, desired, before=None):
         fields = {}
@@ -250,8 +281,10 @@ class JiraOrders:
             raise WorkError("לא ניתן לאמת את זהות המשימה שנוצרה ב־Jira")
         return result
 
-    def _transition(self, ref, status):
-        configured = self.transitions.get(status)
+    def _transition(self, ref, status, issue_type):
+        # A specific workflow replaces the default. Never guess a missing edge.
+        mapping = self.transitions_by_type.get(issue_type, self.transitions)
+        configured = mapping.get(status)
         if not configured:
             raise WorkError("יש להגדיר מעבר ב־Jira למצב המבוקש")
         try:
@@ -268,12 +301,14 @@ class JiraOrders:
         if before.parent != desired.parent or desired.ref != before.ref:
             raise WorkError("לא ניתן לשנות את זהות משימת Jira או את משימת האב")
         fields = self._changes(desired, before)
-        transition = None
-        if desired.status != before.status:
-            transition = self._transition(_id(before.ref), desired.status)
-        current = self.read(before.ref)
+        current, issue_type = self._read_typed(before.ref)
         if current != before:
             raise WorkError("המשימה ב־Jira השתנתה מאז הקריאה האחרונה")
+        transition = None
+        if desired.status != before.status:
+            transition = self._transition(_id(before.ref), desired.status, issue_type)
+            if self._read_typed(before.ref) != (before, issue_type):
+                raise WorkError("המשימה ב־Jira השתנתה בעת בדיקת המעבר")
         path = self.issue + "/" + before.ref
         if fields:
             self._write("PUT", path, {"fields": fields})

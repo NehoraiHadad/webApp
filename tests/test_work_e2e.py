@@ -10,7 +10,7 @@ from test_work_jira import jira_orders as jira_orders  # noqa: PLC0414
 from omegaApp.asset_registry import observe
 from omegaApp.db import get_db
 from omegaApp.work.engine import synchronize
-from omegaApp.work.routes import STEPS
+from omegaApp.work.planning import DECOMMISSION
 
 
 @pytest.fixture
@@ -128,11 +128,11 @@ def test_decommission_checklist_creates_one_copy_per_system(bridge, client):
     synchronize()
     (order,) = _rows()
     path = f"/work/{order['id']}/plan"
-    form = {"revision": order["revision"], "confirm": "yes"}
+    form = {"revision": order["revision"], "confirm": "yes", "template": "decommission"}
     assert client.post(path, data=form).status_code == 303
     assert client.post(path, data=form).status_code == 409
     children = [row for row in _rows() if row["parent_id"] == order["id"]]
-    assert len(children) == len(STEPS)
+    assert len(children) == len(DECOMMISSION)
     synchronize()
     rows = _rows()
     assert len(rows) == len(children) + 1 == len(jira.issues) == len(dcim.rows)
@@ -258,3 +258,97 @@ def test_reopening_a_child_prevents_propagating_parent_close_in_same_scan(
         assert root["fields"]["status"]["statusCategory"]["key"] == "new"
     (parent,) = [row for row in _rows() if not row["parent_id"]]
     assert parent["state"] == "blocked"
+
+
+def test_generic_plan_from_dcim_without_equipment(bridge, client):
+    jira, dcim = bridge
+    dcim.rows["80"] = {
+        "id": "80",
+        "number": "WO-80",
+        "title": "סקירת נהלים",
+        "state": "New",
+        "serial": None,
+        "ownerId": "alice",
+        "orderId": None,
+        "externalRef": None,
+        "version": 1,
+        "team": "ops",
+    }
+    synchronize()
+    (parent,) = _rows()
+    assert parent["state"] == "synced", parent
+    path = f"/work/{parent['id']}/plan"
+    form = {
+        "revision": parent["revision"],
+        "confirm": "yes",
+        "step": ["כתיבת הצעה", "ביקורת עמיתים"],
+        "assignee": ["account2", "account1"],
+    }
+    assert client.post(path, data=form).status_code == 303
+    assert client.post(path, data=form).status_code == 409
+    assert synchronize() == {"synced": 3}
+    parent, first, second = _rows()
+    assert first["assignee"] == "account2" and second["assignee"] == "account1"
+    for row, owner in [(first, "bob"), (second, "alice")]:
+        assert not row["serial"]
+        fields = jira.issues[row["jira_id"]]["fields"]
+        assert fields["parent"]["id"] == parent["jira_id"]
+        assert fields["assignee"]["accountId"] == row["assignee"]
+        copy = next(r for r in dcim.rows.values() if r["number"] == row["dcim_key"])
+        assert (copy["orderId"], copy["title"], copy["ownerId"]) == (
+            "80",
+            row["title"],
+            owner,
+        )
+    form.update(revision=parent["revision"], step="פרסום", assignee="")
+    assert client.post(path, data=form).status_code == 303
+    assert synchronize() == {"synced": 4}
+    assert _rows()[-1]["assignee"] == ""
+    writes = _writes(jira, dcim)
+    synchronize()
+    assert _writes(jira, dcim) == writes
+
+
+def test_extend_existing_non_server_task_and_recheck_children(app, bridge, client):
+    jira, dcim = bridge
+    app.config["WORK_JIRA"]["all_types"] = True
+    issue = jira.entry("101", title="עדכון תיעוד", serial="")
+    issue["fields"]["issuetype"]["id"] = "11000"
+    del issue["fields"]["customfield_12345"]
+    jira.entry("102", title="סקירה", parent="101", serial="")
+    assert synchronize() == {"synced": 2}
+    parent, child = _rows()
+    form = {"revision": parent["revision"], "confirm": "yes"}
+    path = f"/work/{parent['id']}/plan"
+    for values, code in [
+        ({}, 400),
+        ({"template": "decommission"}, 409),
+        ({"step": ["טיוטה", " "]}, 400),
+        ({"step": ["סקירה"]}, 409),
+        ({"step": ["בדיקה", "בדיקה"]}, 409),
+        ({"step": "בדיקה", "assignee": "unmapped"}, 400),
+        ({"step": "בדיקה", "template": "site:unknown"}, 400),
+        ({"step": "בדיקה", "assignee": ["account1", "account2"]}, 400),
+    ]:
+        assert client.post(path, data={**form, **values}).status_code == code
+    assert len(_rows()) == 2
+    assert (
+        client.post(
+            f"/work/{child['id']}/plan",
+            data={**form, "step": "בדיקה", "revision": child["revision"]},
+        ).status_code
+        == 409
+    )
+    assert client.post(path, data={**form, "step": "עריכה"}).status_code == 303
+    assert synchronize() == {"synced": 3}
+    assert _rows()[-1]["assignee"] == parent["assignee"]
+    assert (
+        client.post(
+            path, data={**form, "revision": _rows()[0]["revision"], "step": "הפצה"}
+        ).status_code
+        == 303
+    )
+    jira.entry("120", title="בדיקה חיצונית", serial="", parent="101")
+    assert synchronize()["blocked"] == 1
+    assert len(dcim.rows) == len(jira.issues) == 4
+    assert all(row["title"] != "הפצה" for row in dcim.rows.values())

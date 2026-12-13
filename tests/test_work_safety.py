@@ -142,7 +142,11 @@ def test_cancel_planned_publication_after_external_edit(bridge, client):
     jira, dcim = bridge
     source = jira.entry("101", serial="SRV101")
     synchronize()
-    form = {"confirm": "yes", "revision": get(get_db(), 1)["revision"]}
+    form = {
+        "confirm": "yes",
+        "template": "decommission",
+        "revision": get(get_db(), 1)["revision"],
+    }
     assert client.post("/work/1/plan", data=form).status_code == 303
     source["fields"]["summary"] = "Changed after approval"
     assert synchronize()["blocked"] == 7
@@ -189,3 +193,20 @@ def test_conflicting_serial_change_and_missing_parent(bridge):
     with pytest.raises(WorkError):
         synchronize()
     assert len(dcim.rows) == 1
+
+
+def test_validate_work_templates():
+    from omegaApp.work.planning import validate_templates
+
+    validate_templates({"סקירת תיעוד": ["סקירה", "פרסום"]})
+    for invalid in (
+        [],
+        {"": ["step"]},
+        {"bad": "string"},
+        {"bad": []},
+        {"bad": [" "]},
+        {"bad": ["a" * 256]},
+        {"bad": ["step"] * 51},
+    ):
+        with pytest.raises(ValueError, match="WORK_TEMPLATES"):
+            validate_templates(invalid)

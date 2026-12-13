@@ -38,7 +38,7 @@
 }
 .wo-run { font-size: .94rem; margin-bottom: 1rem; }
 .wo-filters { padding: .85rem; }
-.wo-filters :is(input[type="search"], select) {
+.wo-filters :is(input[type="search"], select), .wo-plan :is(input[type="text"], select) {
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     color: inherit;
@@ -132,7 +132,16 @@
     padding: .55rem .9rem;
 }
 .wo-plan > summary { color: var(--link-color); }
-.wo-plan ol { padding-inline-start: 1.6rem; margin-block: .6rem 1rem; }
+.wo-plan form { margin-block: .8rem; }
+.wo-plan :is(label, input, select) { min-width: 0; max-width: 100%; }
+.wo-plan p, .wo-plan ol { flex-basis: 100%; min-width: 0; margin: 0; }
+.wo-plan ol { padding-inline-start: 1.6rem; }
+.wo-plan li + li { margin-block-start: .65rem; }
+.wo-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, 24%) auto; gap: .5rem; }
+@media (max-width: 700px) {
+    .wo-fields { grid-template-columns: minmax(0, 1fr) auto; }
+    .wo-fields input { grid-column: 1 / -1; }
+}
 .wo-compare > summary { color: var(--warning-color); }
 .wo-compare table { table-layout: fixed; margin-block: .55rem .95rem; }
 .wo-compare :is(thead, th) { position: static; background: var(--background-color); color: var(--text-color); }

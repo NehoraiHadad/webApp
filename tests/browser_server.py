@@ -26,6 +26,14 @@ def seed_orders(db):
         jira_key="OPS-101",
         dcim_id="21",
         dcim_key="WO-21",
+        baseline=encode(
+            {
+                "title": "הכנת אתר משני",
+                "status": "in_progress",
+                "serial": "",
+                "assignee": "ops",
+            }
+        ),
     )
     snapshot = {"title": "בדיקת יתירות", "serial": "LAB-02", "assignee": "tester"}
     insert(
@@ -84,6 +92,14 @@ def seed_orders(db):
         jira_key="OPS-104",
         dcim_id="24",
         dcim_key="WO-24",
+        baseline=encode(
+            {
+                "title": "פירוק שרת בדיקות",
+                "status": "open",
+                "serial": "SRV2023001",
+                "assignee": "ops",
+            }
+        ),
     )
 
 
@@ -102,6 +118,7 @@ with tempfile.TemporaryDirectory() as root:
             "DCIM_BASE_URL": None,
             "DELL_IDRAC_TARGETS": {},
             "WORK_SYNC_ENABLED": True,
+            "WORK_TEMPLATES": {"בדיקות אתר": ["סקירת דרישות", "הכנת דוח"]},
             "WORK_JIRA": {"project": "OPS", "type": "10001", "subtask_type": "10002"},
             "WORK_DCIM": {"scope": "test"},
             "WORK_USERS": {"tester": "tester"},
