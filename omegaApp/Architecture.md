@@ -59,4 +59,6 @@ The Jira project boundary also applies to optional additional issue types and pr
 
 The planner accepts editable checklists for open synchronized roots, including orders without equipment on a compatible native adapter. Approval records the parent baseline and existing external child IDs. The worker checks both again before publishing. Server retirement also requires an active asset. The asset property adapter always requires a serial.
 
-[Deployment, permissions and recovery](../docs/work-sync.md)
+Schema version 7 adds optional closure requirements, evidence and reusable team checklists. Verification runs after the three-way merge and before propagating completion. A prerequisite must be an earlier sibling, which prevents cycles. An external monitor may only return evidence for the pinned check, work identities, serial and request. A separate profile can require a delayed second observation. Evidence stays in the application. The existing write journal handles status propagation.
+
+[Work verification and monitor contract](../docs/work-verification.md) · [Deployment, permissions and recovery](../docs/work-sync.md)

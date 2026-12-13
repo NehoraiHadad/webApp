@@ -19,6 +19,7 @@ from .pairing import ambiguous
 from .planning import approved
 from .property import PropertyOrders
 from .store import change, encode, event, get, insert
+from .verification import complete, guard
 
 
 def lock():
@@ -203,7 +204,7 @@ def safe_parent(db, row, both):
 
 def unfinished(db, row, index):
     for child in db.execute("SELECT * FROM work_items WHERE parent_id=?", (row["id"],)):
-        if child["state"] != "synced" or child["status"] != "done":
+        if not complete(db, child, index):
             return True
         for side in SIDES:
             task = index[side].get(child[side + "_id"])
@@ -249,6 +250,8 @@ def reconcile(db, adapters, directory, row, both, index):
         # Bootstrap the missing parent as open so its children can be paired.
         # Preserve the actual source status and retry closure after the children.
         fields["status"] = "open"
+    if not waiting:
+        guard(db, row, fields, index)
     for side, adapter in adapters.items():
         before = both[side]
         if waiting and before:

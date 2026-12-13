@@ -93,6 +93,10 @@ def deployment_options():
         "WORK_DCIM": env_json("WORK_DCIM", {}),
         "WORK_ASSIGNEES": env_json("WORK_ASSIGNEES", {}),
         "WORK_USERS": env_json("WORK_USERS", {}),
+        "WORK_CHECKS": env_json("WORK_CHECKS", {}),
+        "WORK_MONITOR_URL": os.getenv("WORK_MONITOR_URL"),
+        "WORK_MONITOR_TOKEN": os.getenv("WORK_MONITOR_TOKEN"),
+        "WORK_MONITOR_CA": os.getenv("WORK_MONITOR_CA") or True,
         "WORK_TEMPLATES": env_json("WORK_TEMPLATES", {}),
         "JIRA_WRITE_ENABLED": env_bool("JIRA_WRITE_ENABLED"),
         "JIRA_DEPLOYMENT": os.getenv("JIRA_DEPLOYMENT", "legacy"),
@@ -125,8 +129,10 @@ def validate_platform_config(config):
         raise ValueError(
             "UPGRADE_JIRA_APPROVED_STATUSES must be a list of status names"
         )
+    from .work.checks import validate_checks
     from .work.planning import validate_templates
 
+    validate_checks(config)
     validate_templates(config["WORK_TEMPLATES"])
     for key in ("WORK_JIRA", "WORK_DCIM", "WORK_ASSIGNEES", "WORK_USERS"):
         if not isinstance(config[key], dict):

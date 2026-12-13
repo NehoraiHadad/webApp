@@ -1,0 +1,60 @@
+{% macro options(serial, optional=false) %}
+    {% if optional %}<option value="">ללא אימות נוסף</option>{% endif %}
+    {% for key, label in check_options.items() %}
+    {% if serial or key != 'inventory' %}<option value="{{ key }}">{{ label }}</option>{% endif %}
+    {% endfor %}
+{% endmacro %}
+
+{% macro verification(row, siblings) %}
+{% set check = row.check %}
+{% if check or (row.can_verify and row.state == 'synced') %}
+<details class="wo-check" {% if check and check.state in ('waiting','failed') %}open{% endif %}>
+    <summary>
+        {% if check %}<span data-verdict="{{ check.state }}">{{ check_states[check.state] }}</span> · {{ check.label }}
+        {% else %}הגדרת אימות לפני סגירה{% endif %}
+    </summary>
+    {% if check %}
+        {% if check.prerequisite %}<p>נדרש קודם סיום של <bdi>{{ titles.get(check.prerequisite) }}</bdi></p>{% endif %}
+        {% if check.message %}<p><bdi>{{ check.message }}</bdi></p>{% endif %}
+        {% if check.due_at %}<p>בדיקה חוזרת החל מ־<time data-epoch="{{ check.due_at }}"></time></p>{% endif %}
+        {% if check.evidence %}
+        <details class="wo-log">
+            <summary>תוצאות אימות אחרונות</summary>
+            <ol>{% for entry in check.evidence %}
+                <li>{{ check_states[entry.state] }} · <bdi>{{ entry.actor }}</bdi> · <time data-epoch="{{ entry.observed_at or entry.recorded_at }}"></time> · <bdi>{{ entry.message }}</bdi></li>
+            {% endfor %}</ol>
+        </details>
+        {% endif %}
+    {% endif %}
+    {% if row.can_verify and ((not check and row.state=='synced') or (check and check.state not in ('queued','waiting'))) %}
+    <form method="post" action="{{ url_for('work.verify', item_id=row.id) }}">
+        <input type="hidden" name="revision" value="{{ row.revision }}">
+        {% if not check %}
+            <p>האימות יידרש לפני העברת הסגירה בין המערכות. לאחר השמירה אי אפשר להסיר אותו מהמסך.</p>
+            <input type="hidden" name="action" value="attach">
+            <label>שיטת אימות<select name="kind" required>
+                <option value="">בחירת אימות</option>
+                {{ options(row.serial) }}
+            </select></label>
+            {% if row.parent_id and siblings and siblings[0].id != row.id %}
+            <label>שלב מקדים<select name="prerequisite">
+                <option value="">ללא תלות</option>
+                {% for sibling in siblings if sibling.id < row.id %}<option value="{{ sibling.id }}">{{ sibling.title }}</option>{% endfor %}
+            </select></label>
+            {% endif %}
+            <button type="submit" class="btn">שמירת דרישת אימות</button>
+        {% elif check.kind=='manual' %}
+            <input type="hidden" name="action" value="confirm">
+            <p>אישור עבור <bdi>{{ check.subject.title }}</bdi> · <bdi>{{ check.subject.assignee or 'ללא הקצאה' }}</bdi> <bdi>{{ check.subject.serial }}</bdi></p>
+            <label>תיעוד הבדיקה<input name="note" type="text" required minlength="5" maxlength="300" dir="auto" placeholder="מה נבדק ומה הייתה התוצאה?"></label>
+            <button type="submit" class="btn">אישור ביצוע הבדיקה</button>
+        {% else %}
+            <input type="hidden" name="action" value="run">
+            <button type="submit" class="btn">בקשת בדיקה</button>
+        {% endif %}
+        <p role="alert"></p>
+    </form>
+    {% endif %}
+</details>
+{% endif %}
+{% endmacro %}

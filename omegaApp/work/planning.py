@@ -83,6 +83,12 @@ def build_plan(db, parent, form):
         presets = current_app.config["WORK_TEMPLATES"]
         if special:
             default_steps = DECOMMISSION
+        elif template.startswith("shared:") and template[7:] in (
+            shared := shared_templates(db)
+        ):
+            default_steps = shared[template[7:]]["titles"]
+            if not titles or not form.getlist("check"):
+                abort(400, "יש לאשר את השלבים והבדיקות בתבנית")
         elif template.startswith("site:") and template[5:] in presets:
             default_steps = presets[template[5:]]
         else:
@@ -130,3 +136,40 @@ def approved(db, row, parent):
         and (not origin["requires_asset"] or active(db, row["serial"]))
         and external_children(db, parent["id"]) == origin["external"]
     )
+
+
+def shared_templates(db):
+    return {
+        row["name"]: json.loads(row["steps"])
+        for row in db.execute("SELECT name,steps FROM work_templates ORDER BY name")
+    }
+
+
+def requirements(db, form, steps, actor):
+    kinds = form.getlist("check") or [""] * len(steps)
+    if len(kinds) != len(steps):
+        abort(400, "מספר הבדיקות אינו תואם לשלבים")
+    sequential = form.get("sequence") == "yes"
+    if sequential and any(not kind for kind in kinds[1:]):
+        abort(400, "לתלות בין שלבים יש לבחור אימות לכל שלב מהשני ואילך")
+    name = form.get("save_as", "").strip()
+    if name:
+        if not valid_title(name) or len(name) > 80:
+            abort(400, "שם התבנית אינו תקין")
+        if (
+            name in current_app.config["WORK_TEMPLATES"]
+            or db.execute(
+                "SELECT 1 FROM work_templates WHERE name=?", (name,)
+            ).fetchone()
+        ):
+            raise Conflict("שם התבנית כבר בשימוש")
+        data = {
+            "titles": [title for title, _ in steps],
+            "checks": kinds,
+            "sequence": sequential,
+        }
+        db.execute(
+            "INSERT INTO work_templates(name,steps,actor) VALUES(?,?,?)",
+            (name, encode(data), actor),
+        )
+    return kinds, sequential

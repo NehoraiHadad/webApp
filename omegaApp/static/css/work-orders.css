@@ -38,7 +38,7 @@
 }
 .wo-run { font-size: .94rem; margin-bottom: 1rem; }
 .wo-filters { padding: .85rem; }
-.wo-filters :is(input[type="search"], select), .wo-plan :is(input[type="text"], select) {
+.wo-filters :is(input[type="search"], select), :is(.wo-check, .wo-plan) :is(input[type="text"], select) {
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     color: inherit;
@@ -125,22 +125,29 @@
 .wo-log ol { list-style: none; }
 .wo-log li { border-top: 1px solid var(--border-color); padding: .3rem; }
 .orders time { unicode-bidi: isolate; }
-.wo-plan, .wo-compare {
+.wo-check, .wo-plan, .wo-compare {
     background: var(--background-color-secondary);
     border-radius: var(--radius-md);
     margin-top: .7rem;
     padding: .55rem .9rem;
 }
+.wo-check [data-verdict] { font-weight: 600; }
+.wo-check [data-verdict="passed"] { color: var(--success-color); }
+.wo-check [data-verdict="failed"] { color: var(--error-color); }
+.wo-check form, .wo-check p { margin-block: .6rem; }
+.wo-check p, .wo-plan-options { flex-basis: 100%; }
+.wo-check :is(input, select, label), .wo-plan-options { min-width: 0; max-width: 100%; }
+.wo-plan-options { display: flex; flex-wrap: wrap; gap: .75rem; }
 .wo-plan > summary { color: var(--link-color); }
 .wo-plan form { margin-block: .8rem; }
 .wo-plan :is(label, input, select) { min-width: 0; max-width: 100%; }
 .wo-plan p, .wo-plan ol { flex-basis: 100%; min-width: 0; margin: 0; }
 .wo-plan ol { padding-inline-start: 1.6rem; }
 .wo-plan li + li { margin-block-start: .65rem; }
-.wo-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, 24%) auto; gap: .5rem; }
-@media (max-width: 700px) {
+.wo-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(6rem, 16%) minmax(9rem, 23%) auto; gap: .5rem; }
+@media (max-width: 820px) {
     .wo-fields { grid-template-columns: minmax(0, 1fr) auto; }
-    .wo-fields input { grid-column: 1 / -1; }
+    .wo-fields input, .wo-fields [name=assignee] { grid-column: 1 / -1; }
 }
 .wo-compare > summary { color: var(--warning-color); }
 .wo-compare table { table-layout: fixed; margin-block: .55rem .95rem; }
@@ -162,12 +169,12 @@
     #wo-search { flex-basis: 100%; }
     .wo-filters select { width: 100%; }
     .orders .wo-links { gap: .25rem .65rem; }
-    .wo-plan, .wo-compare { padding: .45rem; }
+    .wo-check, .wo-plan, .wo-compare { padding: .45rem; }
     .wo-compare th:first-child { width: 25%; }
     .wo-children progress { display: block; margin-inline: 1rem; }
     .wo-children > summary { font-size: .93rem; }
     .orders :is(form, fieldset, .btn) { width: 100%; }
-    .orders :is(.wo-plan, .wo-compare) label { flex-wrap: nowrap; }
+    .orders :is(.wo-plan, .wo-compare) label:has(input[type="checkbox"], input[type="radio"]) { flex-wrap: nowrap; }
     .orders :is(input[type="checkbox"], input[type="radio"]) { flex-shrink: 0; }
 }
 .wo-queue a { color: var(--link-color); margin-inline-start: .65rem; text-underline-offset: .2rem; }

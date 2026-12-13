@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% from "shell.html" import icon with context %}
+{% from "work_checks.html" import verification, options with context %}
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/work-orders.css') }}">
 <script type="module" src="{{ url_for('static', filename='js/work-orders.js') }}"></script>
@@ -49,13 +50,13 @@
 <details class="wo-plan">
     <summary>הוספת תתי־משימות</summary>
     <form method="post" action="{{ url_for('work.plan', item_id=row.id) }}"
-          data-owner="{{ row.assignee }}" data-server="{{ row.can_decommission|int }}">
+          data-owner="{{ row.assignee }}" data-asset="{{ 1 if row.serial else 0 }}" data-server="{{ row.can_decommission|int }}">
         <input type="hidden" name="revision" value="{{ row.revision }}">
     </form>
 </details>
 {% endmacro %}
 
-{% macro task(row, child=false) %}
+{% macro task(row, child=false, siblings=[]) %}
 <div class="wo-task" id="task-{{ row.id }}" data-status="{{ row.status }}"
      data-mine="{{ (row.mine or false)|int }}" data-attention="{{ (row.state in attention)|int }}"
      data-search="{{ row.display_user }} {{ row.title }} {{ row.serial }} {{ row.assignee }} {{ row.jira_key }} {{ row.dcim_key }}">
@@ -77,6 +78,7 @@
     </div>
     {% if row.message and row.state != 'synced' %}<p class="wo-message">{{ row.message }}</p>{% endif %}
     {% if row.state == 'conflict' and row.jira_view and row.dcim_view %}{{ comparison(row) }}{% endif %}
+    {{ verification(row, siblings) }}
     {% if not child and row.can_plan and can_sync %}{{ planner(row) }}{% endif %}
     {% if row.events %}
     <details class="wo-log">
@@ -98,6 +100,8 @@
         <div>
             <h1>פקודות עבודה</h1>
             <p>משימות ותתי־משימות ב־Jira וב־DCIM</p>
+            {% if mirror %}<small>שיקוף בכרטיס נכס · אין חיבור לפקודות עבודה מקוריות</small>
+            {% elif native %}<small>חיבור מוגדר לפקודות עבודה · IT Advisor Work Orders</small>{% endif %}
         </div>
         {% if requested %}
         <div class="wo-queue">
@@ -128,12 +132,19 @@
                 {% for name, titles in templates.items() %}
                 <option value="site:{{ name }}" data-steps='{{ titles|tojson }}'>{{ name }}</option>
                 {% endfor %}
+                {% for name, template in shared.items() %}
+                <option value="shared:{{ name }}" data-steps='{{ template.titles|tojson }}' data-checks='{{ template.checks|tojson }}' data-sequence="{{ template.sequence|int }}">{{ name }} · צוות</option>
+                {% endfor %}
                 <option value="decommission" data-steps='{{ decommission|tojson }}'>פירוק שרת</option>
             </select>
         </label>
         <p>אפשר לערוך את השלבים והאחראים לפני הסנכרון עם Jira ו־DCIM. ביצוע העבודה באחריות הצוות.</p>
         <ol data-max="{{ max_steps }}"></ol>
         <button type="button" class="btn btn-secondary wo-add">הוספת שלב</button>
+        <div class="wo-plan-options">
+            <label><input type="checkbox" name="sequence" value="yes">דרישת סיום השלב הקודם לפני אימות כל שלב נוסף</label>
+            <label>שמירה כתבנית צוות<input type="text" name="save_as" maxlength="80" placeholder="שם תבנית, לא חובה"></label>
+        </div>
         <label><input type="checkbox" name="confirm" value="yes" required>בדקתי את השלבים והאחראים</label>
         <button type="submit" class="btn">יצירת תתי־משימות</button>
         <p role="alert"></p>
@@ -145,6 +156,7 @@
                 <option value="">ללא הקצאה</option>
                 {% for uid, display in people.items() %}<option value="{{ uid }}">{{ display }}</option>{% endfor %}
             </select>
+            <select name="check">{{ options(true, true) }}</select>
             <button type="button" class="btn btn-secondary">הסרה</button>
         </div></li>
     </template>
@@ -170,7 +182,7 @@
             <summary>תתי־משימות · {{ done }} מתוך {{ group.children|length }} הושלמו
                 <progress max="{{ group.children|length }}" value="{{ done }}" aria-label="התקדמות תתי־משימות"></progress>
             </summary>
-            {% for child in group.children %}{{ task(child, true) }}{% endfor %}
+            {% for child in group.children %}{{ task(child, true, group.children) }}{% endfor %}
         </details>
         {% endif %}
     </article>

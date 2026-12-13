@@ -62,9 +62,19 @@ function setupPlanner(form) {
     form.append(document.querySelector('#wo-planner').content.cloneNode(true));
     const preset = form.elements.namedItem('template');
     if (form.dataset.server !== '1') preset.querySelector('[value=decommission]').remove();
+    const sequence = form.elements.namedItem('sequence');
     const list = form.querySelector('ol');
     const add = form.querySelector('.wo-add');
     const confirmPlan = form.elements.namedItem('confirm');
+    for (const option of preset.querySelectorAll('[data-checks]')) {
+        const kinds = JSON.parse(option.dataset.checks);
+        const available = document.querySelector('#wo-step').content.querySelector('[name=check]').options;
+        if (kinds.some(kind => (kind === 'inventory' && form.dataset.asset !== '1') ||
+            ![...available].some(item => item.value === kind))) {
+            option.disabled = true;
+            option.textContent += ' · בדיקה לא זמינה';
+        }
+    }
     let previous = preset.value;
     let dirty = false;
 
@@ -74,15 +84,21 @@ function setupPlanner(form) {
         [...list.children].forEach((row, index) => {
             row.querySelector('input').setAttribute('aria-label', 'שם שלב ' + (index + 1));
             row.querySelector('select').setAttribute('aria-label', 'אחראי לשלב ' + (index + 1));
+            const check = row.querySelector('[name=check]');
+            check.setAttribute('aria-label', 'אימות שלב ' + (index + 1));
+            check.required = sequence.checked && index > 0;
             const remove = row.querySelector('button');
             remove.setAttribute('aria-label', 'הסרת שלב ' + (index + 1));
             remove.disabled = list.children.length === 1;
         });
     }
 
-    function addStep(title) {
+    function addStep(title, kind = '') {
         const row = document.querySelector('#wo-step').content.firstElementChild.cloneNode(true);
         row.querySelector('input').value = title;
+        const check = row.querySelector('[name=check]');
+        if (form.dataset.asset !== '1') check.querySelector('[value=inventory]').remove();
+        check.value = kind;
         row.querySelector('select').value = form.dataset.owner;
         row.querySelector('button').addEventListener('click', () => {
             row.remove();
@@ -100,8 +116,15 @@ function setupPlanner(form) {
         }
         previous = preset.value;
         list.replaceChildren();
-        JSON.parse(preset.selectedOptions[0].dataset.steps).forEach(addStep);
+        const data = preset.selectedOptions[0].dataset;
+        const checks = JSON.parse(data.checks || '[]');
+        sequence.checked = data.sequence === '1';
+        JSON.parse(data.steps).forEach((title, index) => addStep(title, checks[index]));
         dirty = false;
+        refresh();
+    });
+    sequence.addEventListener('change', () => {
+        dirty = true;
         refresh();
     });
     list.addEventListener('input', () => {
@@ -131,7 +154,7 @@ for (const form of orders.querySelectorAll('form')) {
         error.textContent = '';
         button.disabled = true;
         try {
-            const response = await fetch(form.action, {method:'POST', body:new FormData(form)});
+            const response = await fetch(form.getAttribute('action'), {method:'POST', body:new FormData(form)});
             if (!response.ok) {
                 const data = await response.json().catch(() => null);
                 throw new Error(data?.error || 'הפעולה נכשלה. יש לרענן ולבדוק את מצב המשימה.');

@@ -135,3 +135,63 @@ def pair_existing(jira_id, dcim_id, confirm):
         raise click.ClickException(
             str(exc) if isinstance(exc, WorkError) else type(exc).__name__
         ) from exc
+
+
+@work.cli.command("inspect-ita")
+@click.argument("spec", required=False, type=click.Path(exists=True, dir_okay=False))
+@with_appcontext
+def inspect_ita(spec):
+    """List candidate Work Order and Task operations in a local ITA OpenAPI file."""
+    import json
+    import re
+    from pathlib import Path
+
+    from .dcim import DcimOrders
+
+    config = current_app.config
+    path = spec or config.get("DCIM_OPENAPI_FILE")
+    if not path:
+        raise click.ClickException(
+            "Specify a local OpenAPI JSON file or DCIM_OPENAPI_FILE"
+        )
+    try:
+        paths = json.loads(Path(path).read_text(encoding="utf-8-sig"))["paths"]
+        if not isinstance(paths, dict):
+            raise TypeError
+    except (OSError, KeyError, ValueError, TypeError) as exc:
+        raise click.ClickException("Cannot read local OpenAPI paths") from exc
+    count = 0
+    for route, ops in sorted(paths.items()):
+        if (
+            not isinstance(ops, dict)
+            or not route.startswith("/")
+            or not route.isprintable()
+        ):
+            continue
+        for method in ("get", "post", "patch", "put"):
+            operation = ops.get(method)
+            if not isinstance(operation, dict):
+                continue
+            descriptor = " ".join(
+                [
+                    route,
+                    str(operation.get("operationId", "")),
+                    str(operation.get("tags", "")),
+                ]
+            )
+            if re.search(
+                r"work[ _-]?orders?|(?:^|[/ _-])tasks?\b", descriptor, re.IGNORECASE
+            ):
+                count += 1
+                click.echo(f"{method.upper():5} {route}")
+    if not count:
+        raise click.ClickException("No candidate Work Order or Task operations found")
+    click.echo(
+        "Candidates only. Confirm permissions, field mapping and workflow effects on site."
+    )
+    if config["WORK_DCIM"].get("orders") and not config["WORK_DCIM"].get("property"):
+        try:
+            DcimOrders({**config, "DCIM_OPENAPI_FILE": path})
+        except WorkError as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo("Configured Work Order mapping passed local route checks.")

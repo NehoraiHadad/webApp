@@ -315,6 +315,35 @@ def work_orders(db, schema):
     migrate(db, schema)
 
 
+def work_verification(db, _schema):
+    apply_statements(
+        db,
+        """
+        CREATE TABLE IF NOT EXISTS work_checks (
+            item_id INTEGER PRIMARY KEY REFERENCES work_items(id),
+            kind TEXT NOT NULL, label TEXT NOT NULL, definition TEXT NOT NULL,
+            prerequisite INTEGER REFERENCES work_items(id),
+            state TEXT NOT NULL, request_id TEXT NOT NULL, requested_at INTEGER NOT NULL,
+            due_at INTEGER, observed_at INTEGER, message TEXT NOT NULL DEFAULT '',
+            binding TEXT NOT NULL, actor TEXT NOT NULL,
+            CHECK(prerequisite IS NULL OR prerequisite < item_id)
+        );
+        CREATE TABLE IF NOT EXISTS work_evidence (
+            id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES work_items(id),
+            kind TEXT NOT NULL, request_id TEXT NOT NULL, actor TEXT NOT NULL,
+            state TEXT NOT NULL, message TEXT NOT NULL, observed_at INTEGER,
+            binding TEXT NOT NULL, definition TEXT NOT NULL,
+            recorded_at INTEGER NOT NULL DEFAULT (unixepoch())
+        );
+        CREATE INDEX IF NOT EXISTS work_evidence_item ON work_evidence(item_id,id);
+        CREATE TABLE IF NOT EXISTS work_templates (
+            name TEXT PRIMARY KEY COLLATE NOCASE, steps TEXT NOT NULL, actor TEXT NOT NULL,
+            created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        );
+    """,
+    )
+
+
 MIGRATIONS = (
     baseline,
     integration_tracking,
@@ -322,6 +351,7 @@ MIGRATIONS = (
     linked_operations,
     parallel_campaigns,
     work_orders,
+    work_verification,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

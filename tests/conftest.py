@@ -61,7 +61,8 @@ def local_https(tmp_path, monkeypatch):
     running = []
 
     def start(handler, *, name="127.0.0.1"):
-        key, cert = tmp_path / f"{name}-key.pem", tmp_path / f"{name}-cert.pem"
+        stem = f"{name}-{len(running)}"
+        key, cert = tmp_path / f"{stem}-key.pem", tmp_path / f"{stem}-cert.pem"
         san = f"IP:{name}" if name == "127.0.0.1" else f"DNS:{name}"
         subprocess.run(
             [

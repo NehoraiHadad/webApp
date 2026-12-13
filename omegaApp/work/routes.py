@@ -19,9 +19,19 @@ from werkzeug.exceptions import Conflict
 from ..db import get_db
 from ..modules.jira_rest import server_url
 from ..security import allowed
+from . import verification
+from .checks import choices
 from .engine import lock
 from .merge import conflicts
-from .planning import DECOMMISSION, MAX_STEPS, build_plan, can_decommission, plannable
+from .planning import (
+    DECOMMISSION,
+    MAX_STEPS,
+    build_plan,
+    can_decommission,
+    plannable,
+    requirements,
+    shared_templates,
+)
 from .store import change, event, get, insert, request_sync
 
 work = Blueprint("work", __name__, url_prefix="/work")
@@ -51,17 +61,29 @@ def index():
     identity = config["WORK_USERS"].get(g.username, g.username)
     users = {value: name for name, value in config["WORK_USERS"].items()}
     groups = {}
+    checks = {r["item_id"]: dict(r) for r in db.execute("SELECT * FROM work_checks")}
+    earlier = {}
+    manage = can_manage()
     for row in db.execute(
         "SELECT * FROM work_items ORDER BY parent_id IS NOT NULL,CASE WHEN parent_id IS NULL THEN updated_at END DESC,id"
     ):
         item = dict(row)
         key = item["jira_key"]
+        check = checks.get(item["id"])
+        if check:
+            check["subject"] = json.loads(check["binding"])
+            check["evidence"] = db.execute(
+                "SELECT * FROM work_evidence WHERE item_id=? ORDER BY id DESC LIMIT 10",
+                (item["id"],),
+            ).fetchall()
         item.update(
+            check=check,
+            can_verify=manage and verification.actionable(item, check),
             display_user=users.get(item["assignee"], item["assignee"]),
             conflict_fields=conflicts(item),
             mine=bool(identity and item["assignee"] == identity),
             jira_url=f"{base}/browse/{key}" if key and base else None,
-            can_plan=can_manage() and plannable(item),
+            can_plan=manage and plannable(item),
             jira_view=json.loads(item["jira_snapshot"] or "null"),
             dcim_view=json.loads(item["dcim_snapshot"] or "null"),
             children=[],
@@ -70,6 +92,7 @@ def index():
                 (item["id"],),
             ).fetchall(),
         )
+        earlier[item["id"]] = item["title"]
         if item["parent_id"] is None:
             groups[item["id"]] = item
         else:
@@ -80,6 +103,12 @@ def index():
         "work_orders.html",
         groups=list(groups.values()),
         templates=config["WORK_TEMPLATES"],
+        shared=shared_templates(db) if manage else {},
+        native=bool(config["WORK_DCIM"].get("orders")),
+        mirror=bool(config["WORK_DCIM"].get("property")),
+        check_options=choices(),
+        check_states=verification.STATES,
+        titles=earlier,
         decommission=DECOMMISSION,
         max_steps=MAX_STEPS,
         people={uid: users.get(uid, uid) for uid in config["WORK_ASSIGNEES"]},
@@ -153,7 +182,9 @@ def plan(item_id):
     with edit() as db:
         row = locked(db, item_id)
         steps, origin = build_plan(db, row, request.form)
-        for title, assignee in steps:
+        kinds, sequence = requirements(db, request.form, steps, g.username)
+        previous = None
+        for (title, assignee), kind in zip(steps, kinds, strict=True):
             key = insert(
                 db,
                 title=title,
@@ -164,6 +195,11 @@ def plan(item_id):
                 plan_origin=origin,
             )
             event(db, key, "תוכננה תת־משימה", g.username)
+            if kind:
+                verification.attach(
+                    db, get(db, key), kind, g.username, previous if sequence else None
+                )
+            previous = key
         change(
             db,
             item_id,
@@ -173,3 +209,11 @@ def plan(item_id):
         )
         request_sync(db, g.username)
     return redirect(url_for(".index"), 303)
+
+
+@work.post("/<int:item_id>/verify")
+def verify(item_id):
+    with edit() as db:
+        row = locked(db, item_id)
+        verification.submit(db, row, request.form, g.username)
+    return redirect(url_for(".index", _anchor=f"task-{item_id}"), 303)
